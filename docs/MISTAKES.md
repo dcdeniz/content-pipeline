@@ -4,7 +4,7 @@ Problems found while building the pipeline and running it on the first real take
 (`IMG_1560.MOV`: iPhone, 4K HDR (HLG), portrait, 185 s, one speaker). Each entry
 says what happened, why, and whether it is fixed. Open entries are GitHub issues.
 
-## 1. The transcriber dropped whole spoken phrases (fixed, needs tests)
+## 1. The transcriber dropped whole spoken phrases (fixed)
 
 Parakeet returned no words for two lines that were clearly spoken: "Even the car."
 (~107.5 s) and "You'll be somewhere quiet on a back road at your pace." (~143 s).
@@ -15,7 +15,9 @@ Found by comparing ffmpeg `silencedetect` speech regions against the transcript 
 re-transcribing the empty regions with whisper.cpp.
 
 Fix: `lib/gapfill.mjs` runs Whisper on every audible region of 0.45 s or more that has no
-words, and merges the result. No automated test yet.
+words, and merges the result. The region parsing, empty-region search, Whisper word
+filtering and merge are unit-tested (`test/gapfill.test.mjs`). The tests found that a
+file ending in silence produced a bogus audible region to the end; fixed.
 
 ## 2. Word timestamps swallow pauses, so breath gaps were not cut (fixed, needs tuning)
 
@@ -25,6 +27,7 @@ cutter tightens only gaps *between* words, these pauses were invisible to it. Th
 first edit came out at 154 s when about 100 s was speech.
 
 Fix: `snapToAudio` trims silence of more than 0.3 s from word edges, keeping a 60 ms margin.
+Unit-tested in `test/gapfill.test.mjs`.
 
 ## 3. Over-eager snapping squeezed quiet words (fixed, threshold still fixed)
 
@@ -40,6 +43,7 @@ dropped "The goal will always be to ensure that you, the learner," the second ti
 The captions and the cut list also no longer agreed.
 
 Fix: caption words are now the kept source words mapped through the cut ranges. There is no second ASR pass.
+The mapping is `mapWords` in `lib/cuts.mjs`, unit-tested in `test/cuts.test.mjs`.
 
 ## 5. Manual cuts were stored as word indexes and hit the wrong words (fixed, partly)
 
@@ -59,11 +63,11 @@ The gap-fill model is whichever Whisper file is found first. A better model
 (small.en) finished downloading mid-session, and the next run produced different
 words, different indexes and different cuts. The model used is not recorded in the job.
 
-## 7. Whisper sound annotations entered the transcript (fixed, needs tests)
+## 7. Whisper sound annotations entered the transcript (fixed)
 
 Gap-fill inserted "(door opens)" as two caption words. Annotations span several
 one-word segments, so a per-token filter missed them. Now dropped by a bracket-depth
-filter.
+filter (`dropAnnotations`), unit-tested for `(door opens)`, `[MUSIC]` and `*laughs*`.
 
 ## 8. The purpose sentence was assumed, not checked (open)
 
@@ -98,10 +102,14 @@ make it harder to place beats and cuts precisely.
 `apply` uses one-pass `loudnorm`, which misses the −16 LUFS target on short or
 dynamic takes. Two-pass (measure, then apply) is the documented method.
 
-## 14. No automated tests (open)
+## 14. No automated tests (fixed)
 
 The cut compiler, gap-fill merge, audio snapping, annotation filter, manual-cut anchoring
-and word mapping have no tests. Every bug above was found by reading output by hand.
+and word mapping had no tests. Every bug above was found by reading output by hand.
+
+Fix: `npm test` runs `node --test test/` (no dependencies), and the GitHub Actions
+workflow `.github/workflows/test.yml` runs it on every push and pull request. The
+tests are pure: no models or media needed.
 
 ## 15. Hard-wired machine paths (open)
 

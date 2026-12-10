@@ -15,16 +15,31 @@ export function whisperModel() {
   return cands.find((p) => existsSync(p)) ?? null;
 }
 
-function parseRegions(log) {
+// Whisper writes sound annotations as "(door opens)", "[MUSIC]" or "*laughs*", often split over
+// several one-word segments. Drop every token from an opening bracket to its closing one.
+export function dropAnnotations(ws) {
+  let depth = 0;
+  return ws.filter((w) => {
+    const t = String(w.text).trim();
+    if (/^[(\[*]/.test(t)) depth++;
+    const inside = depth > 0;
+    if (/[)\]*]$/.test(t)) depth = Math.max(0, depth - 1);
+    return !inside;
+  });
+}
+
+// Audible regions [[a, b], ...] from a silencedetect log (the complement of the silences).
+export function parseRegions(log) {
   const ev = [...log.matchAll(/silence_(start|end): ([0-9.]+)/g)].map((m) => [m[1], Number(m[2])]);
   const dur = Number(log.match(/Duration: (\d+):(\d+):([\d.]+)/)?.slice(1).reduce((a, x, i) => a + Number(x) * [3600, 60, 1][i], 0) ?? 0);
   const out = [];
-  let cur = 0;
+  let cur = 0; // start of the current audible region, or null while in silence
   for (const [k, t] of ev) {
-    if (k === "start") { if (t - cur > 0.05) out.push([cur, t]); }
+    if (k === "start") { if (cur != null && t - cur > 0.05) out.push([cur, t]); cur = null; }
     else cur = t;
   }
-  if (dur - cur > 0.05) out.push([cur, dur]);
+  // A file that ends in silence has no trailing audible region.
+  if (cur != null && dur - cur > 0.05) out.push([cur, dur]);
   return out;
 }
 
@@ -36,7 +51,7 @@ export function fillGaps(file, words, { minLen = 0.45, log = () => {} } = {}) {
     const r = execFileSync("sh", ["-c", `ffmpeg -hide_banner -i "$0" -map 0:a:0 -af silencedetect=noise=-38dB:d=0.35 -f null - 2>&1`, file], { maxBuffer: 1 << 26 }).toString();
     regions = parseRegions(r);
   } catch (e) { log(`gap-fill skipped: ${e.message}`); return { words, filled: [] }; }
-  const empty = regions.filter(([a, b]) => b - a >= minLen && !words.some((w) => w.start < b && w.end > a));
+  const empty = emptyRegions(regions, words, minLen);
   if (!empty.length) return { words, filled: [] };
   if (!model) { log(`gap-fill: ${empty.length} untranscribed speech regions but no whisper model (set ND_WHISPER_MODEL)`); return { words, filled: [], missing: empty }; }
   const tmp = mkdtempSync(join(tmpdir(), "nd-gapfill-"));
@@ -49,36 +64,45 @@ export function fillGaps(file, words, { minLen = 0.45, log = () => {} } = {}) {
       execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-ss", String(a), "-to", String(b), "-i", file, "-map", "0:a:0", "-ar", "16000", "-ac", "1", wav]);
       execFileSync("whisper-cli", ["-m", model, "-f", wav, "-ml", "1", "-sow", "-oj", "-of", join(tmp, "seg"), "-np"], { stdio: "ignore" });
       const j = JSON.parse(readFileSync(join(tmp, "seg.json"), "utf8"));
-      const ws = (j.transcription ?? [])
-        .map((s) => ({ text: s.text.trim(), start: a + s.offsets.from / 1000, end: a + s.offsets.to / 1000 }))
-        .filter((w) => w.text)
-        // keep only words that overlap the silent-to-Parakeet region (not neighbours already transcribed)
-        .filter((w) => w.end > a0 - 0.05 && w.start < b0 + 0.05 && !words.some((x) => x.start < w.end && x.end > w.start));
-      // Drop sound annotations whisper writes as "(door opens)" / "[MUSIC]", which span several tokens.
-      let depth = 0;
-      for (let k = ws.length - 1; k >= 0; k--) ws[k]._i = k;
-      const spoken = ws.filter((w) => {
-        const open = /^[(\[*]/.test(w.text);
-        if (open) depth++;
-        const inside = depth > 0;
-        if (/[)\]*]$/.test(w.text)) depth = Math.max(0, depth - 1);
-        return !inside;
-      });
-      ws.length = 0; ws.push(...spoken.map(({ _i, ...w }) => w));
+      const ws = whisperWords(j, a, [a0, b0], words);
       if (ws.length) {
-        added.push(...ws.map((w) => ({ ...w, filled: true })));
+        added.push(...ws);
         filled.push({ start: a0, end: b0, text: ws.map((w) => w.text).join(" ") });
       }
     }
   } finally { rmSync(tmp, { recursive: true, force: true }); }
-  const merged = [...words, ...added].sort((x, y) => x.start - y.start);
-  return { words: merged, filled };
+  return { words: mergeWords(words, added), filled };
+}
+
+// Audible regions of at least minLen seconds that no transcribed word overlaps.
+export function emptyRegions(regions, words, minLen = 0.45) {
+  return regions.filter(([a, b]) => b - a >= minLen && !words.some((w) => w.start < b && w.end > a));
+}
+
+// Whisper segments for one re-transcribed region -> words on the source timeline.
+// `a` is where the clip started; only words overlapping the empty region [a0, b0] and not
+// overlapping an existing word are kept, and sound annotations are dropped.
+export function whisperWords(json, a, [a0, b0], words) {
+  const ws = (json.transcription ?? [])
+    .map((s) => ({ text: s.text.trim(), start: a + s.offsets.from / 1000, end: a + s.offsets.to / 1000 }))
+    .filter((w) => w.text)
+    .filter((w) => w.end > a0 - 0.05 && w.start < b0 + 0.05 && !words.some((x) => x.start < w.end && x.end > w.start));
+  return dropAnnotations(ws);
+}
+
+// Gap-fill words merged into the transcript in time order, marked filled.
+export function mergeWords(words, added) {
+  return [...words, ...added.map((w) => ({ ...w, filled: true }))].sort((x, y) => x.start - y.start);
 }
 
 // Silence intervals [[a, b], ...] from ffmpeg silencedetect.
 export function silences(file, { noise = -38, minSilence = 0.25 } = {}) {
   const r = execFileSync("sh", ["-c", `ffmpeg -hide_banner -i "$0" -map 0:a:0 -af silencedetect=noise=${noise}dB:d=${minSilence} -f null - 2>&1`, file], { maxBuffer: 1 << 26 }).toString();
-  const ev = [...r.matchAll(/silence_(start|end): ([0-9.]+)/g)].map((m) => [m[1], Number(m[2])]);
+  return parseSilences(r);
+}
+
+export function parseSilences(log) {
+  const ev = [...log.matchAll(/silence_(start|end): ([0-9.]+)/g)].map((m) => [m[1], Number(m[2])]);
   const out = [];
   let open = null;
   for (const [k, t] of ev) {

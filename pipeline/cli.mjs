@@ -16,7 +16,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync,
 import { homedir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DEFAULTS, bare, detect, keptRanges, mapTime, removedSet, round, splicePoints, splitGluedStutters } from "./lib/cuts.mjs";
+import { DEFAULTS, bare, detect, keptRanges, mapTime, mapWords, removedSet, round, splicePoints, splitGluedStutters } from "./lib/cuts.mjs";
 import { fillGaps, silences, snapToAudio } from "./lib/gapfill.mjs";
 import { C, OVERLAY_TYPES, STAGE_TYPES, captionGroups, captionsScene, layout, scenes } from "./lib/scenes.mjs";
 
@@ -220,19 +220,7 @@ function apply(slug = pos[0]) {
   rmSync(cutOut, { force: true });
   const ep = probe(edit);
   // Caption words = kept source words mapped onto the edit timeline (no second ASR pass, no drops).
-  const editWords = [];
-  let acc = 0;
-  const offsets = ranges.map(([s0, e0]) => { const o = acc; acc += e0 - s0; return o; });
-  words.forEach((w, i) => {
-    if (removed.has(i)) return;
-    const mid = (w.start + w.end) / 2;
-    let k = ranges.findIndex(([s0, e0]) => mid >= s0 && mid <= e0);
-    if (k < 0) k = ranges.findIndex(([s0, e0]) => w.end > s0 && w.start < e0);
-    if (k < 0) return;
-    const [s0, e0] = ranges[k];
-    const st = Math.max(w.start, s0), en = Math.min(w.end, e0);
-    editWords.push({ text: w.text, start: round(offsets[k] + st - s0), end: round(Math.min(ep.duration, offsets[k] + en - s0)) });
-  });
+  const editWords = mapWords(words, removed, ranges, ep.duration);
   writeJSON(join(d, "transcript.json"), { words: editWords });
   writeJSON(join(d, "edit.json"), { W, H, fps, duration: round(ep.duration), ranges, splices: splicePoints(ranges) });
   console.log(`edit.mp4: ${ep.duration.toFixed(2)}s (from ${job.probe.duration.toFixed(1)}s), ${W}x${H}`);
