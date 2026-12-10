@@ -1,0 +1,14 @@
+{
+  "name": "content-pipeline",
+  "description": "The content-pipeline video editing plugin",
+  "owner": {
+    "name": "Deniz Dogan"
+  },
+  "plugins": [
+    {
+      "name": "content-pipeline",
+      "source": "./",
+      "description": "Edit raw talking-head videos into branded, captioned social clips through seven fixed, enforced steps."
+    }
+  ]
+}

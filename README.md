@@ -11,49 +11,58 @@ It is built for an AI coding agent (Claude Code) to drive. The agent does the
 judgement calls: which restarts to cut, and which graphic goes where. The scripts do
 everything that has to be exact.
 
-## How it works
-
-1. **Ingest.** Hard-links the take into the job (or references it in place when it is
-   on another volume; `--copy` copies it). iPhone HDR is tone-mapped to SDR. Transcribes
-   with word timestamps (Parakeet, local). Any audible stretch the transcriber
-   missed is re-transcribed with Whisper. Word edges are snapped to the audio, so
-   pauses are visible.
-2. **Cuts.** Detects fillers (um, uh, erm), repeated words and phrases, and cut-off words.
-   The agent reads the transcript and adds restarts and flubbed takes, anchored
-   by text.
-3. **Apply.** Frame-accurate cuts with 30 ms audio fades at every splice. Every gap is
-   tightened to about 0.14 s in a sentence and 0.28 s between sentences. Conformed
-   to 1080×1920 or 1920×1080 at 30 fps, and loudness set to −16 LUFS / −1.5 dBTP in two
-   passes (measure, then apply); the measured result is logged.
-4. **Beats.** The agent reads the edited script with times and writes `beats.json`:
-   stats, bar charts, lists, quotes, app screens with highlighted regions, keyword pills,
-   punch-ins and an end card.
-5. **Build.** Generates a [HyperFrames](https://hyperframes.heygen.com) project.
-   - The speaker shrinks into a bubble while a graphic takes the stage.
-   - Jump cuts get alternating punch-ins.
-   - Captions are word-by-word.
-   - Sound effects land on the visible actions, with optional music under the voice.
-6. **Render.** Writes an MP4.
-
-## Use
+## Install (Claude Code plugin)
 
 ```bash
-node pipeline/cli.mjs doctor            # check the tools below; prints install lines
-node pipeline/cli.mjs ingest take.mov --purpose "Nervous about driving? Here's why that's fine."
-node pipeline/cli.mjs words <slug>      # review cuts; edit jobs/<slug>/cuts.json
-node pipeline/cli.mjs apply <slug>
-node pipeline/cli.mjs script <slug>     # write jobs/<slug>/beats.json from this
-node pipeline/cli.mjs build <slug>
-node pipeline/cli.mjs hf <slug> snapshot --review
-node pipeline/cli.mjs render <slug> --quality delivery
+claude plugin marketplace add dcdeniz/content-pipeline
+claude plugin install content-pipeline@content-pipeline
 ```
 
-The full agent procedure and the `beats.json` format are in
-[`skill/SKILL.md`](skill/SKILL.md). Link it into Claude Code to use it as a skill:
+Or in one step: `/plugin install content-pipeline --marketplace dcdeniz/content-pipeline`.
+Start a new session (or `/reload-plugins`), then ask Claude to edit a video:
 
-```bash
-ln -s "$PWD/skill" ~/.claude/skills/content-pipeline
-```
+> Edit ~/Downloads/take.mov. Purpose: "How much do instructors lose a year on cancellations?"
+> Use ~/Downloads/track.mp3 as music.
+
+The plugin brings two things:
+
+- **An MCP server** (`mcp/server.mjs`, no npm dependencies). It exposes the pipeline as
+  `cp_*` tools and enforces the same seven steps for every video.
+- **The `content-pipeline` skill** (`skills/content-pipeline/SKILL.md`). It holds the
+  editing rules: what to cut, how to place graphics, what to check.
+
+Jobs and brands are kept in `~/.content-pipeline`. Change the location with the plugin's
+`data_dir` option (`/plugin` → content-pipeline → Configure) or `CP_HOME`.
+
+Update: `claude plugin marketplace update content-pipeline && claude plugin update content-pipeline@content-pipeline`.
+To develop from a clone: `claude plugin marketplace add /path/to/content-pipeline` reads the folder
+in place, and `claude --plugin-dir /path/to/content-pipeline` loads it for one session.
+
+## The seven steps
+
+Every video goes through the same steps in the same order. A tool called early refuses and
+names the missing step. Redoing a step clears the ones after it (a new cut means the
+graphics must be planned again). Every result ends with the next step, and `cp_status`
+shows the checklist.
+
+| # | Tool | What happens |
+|---|---|---|
+| 1 | `cp_start` | Links the take, tone-maps iPhone HDR, and transcribes word by word (Parakeet; Whisper fills any phrase it missed). It detects fillers, repeats and cut-off words, and checks the purpose against what is said. |
+| 2 | `cp_transcript` → `cp_confirm_cuts` | The agent reads every line and adds restarts, flubbed takes and false starts, anchored by their words. |
+| 3 | `cp_apply` | Keeps only the stretches where someone is talking: no silence, breaths or script-reading pauses. Frame-accurate cuts with 30 ms fades, 1080×1920 or 1920×1080 at 30 fps, two-pass −16 LUFS, and face tracking (Apple Vision). |
+| 4 | `cp_script`, `cp_screens` → `cp_set_beats` | The agent plans the graphics on the words that say them: hook, stats, bars, lists, quotes, real app screens with highlights, keyword pills, punch-ins, end card. The plan is validated. |
+| 5 | `cp_build` | Builds a [HyperFrames](https://hyperframes.heygen.com) project. The speaker shrinks into a face-tracked bubble while a graphic takes the stage; captions follow each word; music and sound effects are added. Every check must pass. |
+| 6 | `cp_review` → `cp_approve` | Returns frames from the middle of every beat as images. Approval is only accepted for the build that was reviewed. |
+| 7 | `cp_render` | Renders, then verifies: length, loudness (−17 to −15 LUFS), and no pause over 0.7 s. |
+
+Other tools: `cp_jobs`, `cp_status`, `cp_setup_check` (what's missing on this machine),
+`cp_brand_status`, `cp_brand_sync`, `cp_brand_create`, `cp_screens`.
+
+## Command line
+
+The same engine runs without Claude: `node pipeline/cli.mjs <command>`. Commands: `doctor`,
+`ingest`, `transcribe`, `purpose`, `cuts`, `words`, `apply`, `script`, `build`, `render`, `hf`,
+`brand-sync`, `brand-check`. The command line doesn't enforce the step order; the MCP server does.
 
 ## Requirements
 
@@ -74,7 +83,11 @@ ln -s "$PWD/skill" ~/.claude/skills/content-pipeline
 
 ## Brands
 
-`brands/<name>/` is generated, not hand-made. Build it from the product's own design source:
+A brand is the look a video uses: palette, fonts, wordmark and real product screens. It lives in
+`~/.content-pipeline/brands/<name>/`. Make one in either of two ways:
+
+- **Any product**: `cp_brand_create`, with colours, font files, a wordmark and screenshots.
+- **From the product's design source** (Newdryve's layout):
 
 ```bash
 node pipeline/cli.mjs brand-sync --repo ~/path/to/Newdryve            # reads origin/staging
