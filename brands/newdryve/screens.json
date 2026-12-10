@@ -1,0 +1,167 @@
+{
+  "_help": "Real app screens for phone beats. path is relative to this brand folder. regions are fractions of the screenshot (x, y, w, h) usable as a phone beat's \"highlight\": \"<name>\". Add new screenshots here (capture them from the app, light theme).",
+  "screens": {
+    "learner-home": {
+      "path": "screens/learner-home.png",
+      "width": 1320,
+      "height": 2868,
+      "shows": "Learner home: live lesson card (9:00\u201311:00 with Sarah Mitchell, Track lesson), test readiness 30%, lessons booked, Book a lesson CTA, Find an instructor, your instructor.",
+      "use_for": "learners, booking, the learner experience, live lesson tracking",
+      "regions": {
+        "happening-now": {
+          "x": 0.05,
+          "y": 0.235,
+          "w": 0.9,
+          "h": 0.225
+        },
+        "test-readiness": {
+          "x": 0.05,
+          "y": 0.472,
+          "w": 0.44,
+          "h": 0.1
+        },
+        "book-lesson": {
+          "x": 0.05,
+          "y": 0.62,
+          "w": 0.9,
+          "h": 0.06
+        }
+      }
+    },
+    "discover": {
+      "path": "screens/discover.png",
+      "width": 1320,
+      "height": 2868,
+      "shows": "Live instructor directory: search, Manual/Automatic/Mock tests filters, instructor cards with rating, reviews, distance, hourly price (\u00a336\u2013\u00a340/hr) and Book buttons.",
+      "use_for": "finding instructors, marketplace, getting new students, pricing, reviews",
+      "regions": {
+        "filters": {
+          "x": 0.0,
+          "y": 0.295,
+          "w": 1.0,
+          "h": 0.055
+        },
+        "first-instructor": {
+          "x": 0.05,
+          "y": 0.37,
+          "w": 0.9,
+          "h": 0.158
+        },
+        "book-button": {
+          "x": 0.68,
+          "y": 0.452,
+          "w": 0.24,
+          "h": 0.06
+        }
+      }
+    },
+    "lessons": {
+      "path": "screens/lessons.png",
+      "width": 1320,
+      "height": 2868,
+      "shows": "Lessons list: today's lessons with times, status (Active now, Confirmed), Track / Reschedule / cancel buttons, tomorrow, past lessons.",
+      "use_for": "scheduling, rescheduling, cancelling, lesson management",
+      "regions": {
+        "active-lesson": {
+          "x": 0.03,
+          "y": 0.228,
+          "w": 0.94,
+          "h": 0.11
+        },
+        "reschedule": {
+          "x": 0.43,
+          "y": 0.29,
+          "w": 0.4,
+          "h": 0.042
+        },
+        "cancel-x": {
+          "x": 0.84,
+          "y": 0.29,
+          "w": 0.13,
+          "h": 0.042
+        }
+      }
+    },
+    "progress": {
+      "path": "screens/progress.png",
+      "width": 1320,
+      "height": 2868,
+      "shows": "Test readiness: 30% ring, 8 of 27 skills competent, AI progress summary with strengths and focus-next skills.",
+      "use_for": "learner progress, DVSA skills, test readiness, lesson notes",
+      "regions": {
+        "readiness-ring": {
+          "x": 0.02,
+          "y": 0.185,
+          "w": 0.96,
+          "h": 0.15
+        },
+        "progress-summary": {
+          "x": 0.02,
+          "y": 0.358,
+          "w": 0.96,
+          "h": 0.536
+        }
+      }
+    },
+    "instructor-today": {
+      "path": "screens/instructor-today.png",
+      "width": 1320,
+      "height": 2868,
+      "shows": "Instructor Today: '3 confirmed \u00b7 \u00a3200 booked', live lesson card (Alex Thompson, \u00a372), up-next student, upcoming lessons with prices.",
+      "use_for": "instructors' day, income booked, running a diary",
+      "regions": {
+        "day-summary": {
+          "x": 0.02,
+          "y": 0.105,
+          "w": 0.75,
+          "h": 0.07
+        },
+        "live-lesson": {
+          "x": 0.02,
+          "y": 0.214,
+          "w": 0.96,
+          "h": 0.245
+        },
+        "upcoming": {
+          "x": 0.02,
+          "y": 0.56,
+          "w": 0.96,
+          "h": 0.17
+        }
+      }
+    },
+    "instructor-earnings": {
+      "path": "screens/instructor-earnings.png",
+      "width": 1080,
+      "height": 2400,
+      "shows": "Instructor earnings: month-to-date \u00a3182.00, gross vs expenses, counts of lessons / cancellations / expenses, Payouts, Export and Cancellations buttons, monthly statements.",
+      "use_for": "earnings, payouts, cancellation income, cancellation tracking, getting paid",
+      "regions": {
+        "total": {
+          "x": 0.04,
+          "y": 0.11,
+          "w": 0.4,
+          "h": 0.105
+        },
+        "stats-row": {
+          "x": 0.04,
+          "y": 0.252,
+          "w": 0.92,
+          "h": 0.075
+        },
+        "cancellations-stat": {
+          "x": 0.355,
+          "y": 0.252,
+          "w": 0.3,
+          "h": 0.075
+        },
+        "cancellations-button": {
+          "x": 0.655,
+          "y": 0.364,
+          "w": 0.295,
+          "h": 0.056
+        }
+      }
+    }
+  }
+}

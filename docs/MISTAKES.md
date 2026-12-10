@@ -1,0 +1,115 @@
+# Mistakes log
+
+Problems found while building the pipeline and running it on the first real take
+(`IMG_1560.MOV`: iPhone, 4K HDR (HLG), portrait, 185 s, one speaker). Each entry
+says what happened, why, and whether it is fixed. Open entries are GitHub issues.
+
+## 1. The transcriber dropped whole spoken phrases (fixed, needs tests)
+
+Parakeet returned no words for two lines that were clearly spoken: "Even the car."
+(~107.5 s) and "You'll be somewhere quiet on a back road at your pace." (~143 s).
+The cutter treats any stretch without words as silence, so both lines would have
+been cut from the video without anyone noticing.
+
+Found by comparing ffmpeg `silencedetect` speech regions against the transcript and
+re-transcribing the empty regions with whisper.cpp.
+
+Fix: `lib/gapfill.mjs` runs Whisper on every audible region of 0.45 s or more that has no
+words, and merges the result. No automated test yet.
+
+## 2. Word timestamps swallow pauses, so breath gaps were not cut (fixed, needs tuning)
+
+Parakeet stretches the word before a long pause across the whole silence: "is." was
+timed 25.1–30.2 s but spoken at 30.2 s; "learner," lasted 3.6 s. Because the
+cutter tightens only gaps *between* words, these pauses were invisible to it. The
+first edit came out at 154 s when about 100 s was speech.
+
+Fix: `snapToAudio` trims silence of more than 0.3 s from word edges, keeping a 60 ms margin.
+
+## 3. Over-eager snapping squeezed quiet words (fixed, threshold still fixed)
+
+The first snapping version moved any word that fell under the −38 dB noise gate. Quiet
+words ("Do you need…") were squeezed into 0.1 s slivers, and their soft onsets would
+have been clipped. Now only long silences are trimmed. The −38 dB gate is still a
+constant, not measured per recording (issue: adaptive noise floor).
+
+## 4. Re-transcribing the cut video lost words again (fixed)
+
+`apply` originally re-ran ASR on the edited video to time the captions. Parakeet
+dropped "The goal will always be to ensure that you, the learner," the second time.
+The captions and the cut list also no longer agreed.
+
+Fix: caption words are now the kept source words mapped through the cut ranges. There is no second ASR pass.
+
+## 5. Manual cuts were stored as word indexes and hit the wrong words (fixed, partly)
+
+Manual cuts were `{from, to}` word indexes. When the transcript was regenerated with
+a different gap-fill model, the indexes shifted and the cuts removed the wrong
+words ("Our philosophy is ~~that nervous~~ is normal", "around you ~~in your work?
+Done. Do~~ you need"). It shipped a broken edit with no warning.
+
+Fix: manual cuts are anchored by `text` + `at` (time) and re-found after every
+transcription. A cut that no longer matches is dropped with a warning. Still open:
+"Everyone's up." became just "Everyone's" with the new model, so the anchor failed
+and the false start stayed in (issue: fuzzy anchoring).
+
+## 6. Transcription is not reproducible (open)
+
+The gap-fill model is whichever Whisper file is found first. A better model
+(small.en) finished downloading mid-session, and the next run produced different
+words, different indexes and different cuts. The model used is not recorded in the job.
+
+## 7. Whisper sound annotations entered the transcript (fixed, needs tests)
+
+Gap-fill inserted "(door opens)" as two caption words. Annotations span several
+one-word segments, so a per-token filter missed them. Now dropped by a bracket-depth
+filter.
+
+## 8. The purpose sentence was assumed, not checked (open)
+
+The example purpose ("How much do instructors lose a year on cancellations?") was
+used for a video about nervous learners and instructor matching. The pipeline stored
+it, printed it and would have used it as the opening title. Nothing compares the
+purpose with the transcript.
+
+## 9. Brand words and misheard phrases reach the captions (open)
+
+ASR writes the brand as "New Drive" and "dual carriageway" as "draw carriage way".
+There is no brand lexicon or correction list for caption text.
+
+## 10. HDR iPhone footage needs a macOS-only workaround (open)
+
+The installed ffmpeg has no `zscale`, so HLG/Dolby Vision cannot be tone-mapped in
+ffmpeg. Ingest uses macOS `avconvert` to make an SDR 1080p copy. Other platforms fail.
+
+## 11. Ingest copies the whole source file (open)
+
+A 1.1 GB original is copied into the job folder, then a 250 MB SDR copy is made.
+It should hard-link or reference the original.
+
+## 12. The sentence view mixes up times (open)
+
+`words` prints each sentence with the time it *ended*, and `script` printed sentence
+starts that equal the previous sentence's end, so they read as contiguous. Both
+make it harder to place beats and cuts precisely.
+
+## 13. Single-pass loudness normalisation (open)
+
+`apply` uses one-pass `loudnorm`, which misses the −16 LUFS target on short or
+dynamic takes. Two-pass (measure, then apply) is the documented method.
+
+## 14. No automated tests (open)
+
+The cut compiler, gap-fill merge, audio snapping, annotation filter, manual-cut anchoring
+and word mapping have no tests. Every bug above was found by reading output by hand.
+
+## 15. Hard-wired machine paths (open)
+
+The CLI assumes HyperFrames and media-use skills in `~/.claude/skills`, and the first
+Whisper fallback pointed at a model inside an unrelated local folder (removed). There is no
+setup check, so a missing piece fails deep in a run.
+
+## 16. Brand is hard-coded in the scene templates (open)
+
+Colours and font family names for Newdryve are constants in `lib/scenes.mjs`. To
+reuse the pipeline for another brand, these belong in `brands/<name>/brand.json`.

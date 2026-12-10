@@ -1,0 +1,465 @@
+#!/usr/bin/env node
+// Newdryve video pipeline: raw talking-head take -> cut, captioned, animated edit.
+//
+//   node pipeline/cli.mjs ingest <file> --purpose "<one sentence>" [--slug name]
+//   node pipeline/cli.mjs transcribe <slug>  re-run transcription (+ whisper gap-fill) and cuts
+//   node pipeline/cli.mjs cuts <slug>        re-run stutter/filler detection (keeps manual edits)
+//   node pipeline/cli.mjs words <slug>       indexed raw transcript, for reviewing cuts
+//   node pipeline/cli.mjs apply <slug>       cut, conform, loudness, re-transcribe
+//   node pipeline/cli.mjs script <slug>      edited transcript by sentence with times, for beats
+//   node pipeline/cli.mjs build <slug>       beats.json -> HyperFrames project, then check
+//   node pipeline/cli.mjs hf <slug> <hyperframes args...>   run any HyperFrames command in the project
+//   node pipeline/cli.mjs render <slug> [--quality draft|looks|delivery]
+
+import { execFileSync, spawnSync } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, dirname, extname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { DEFAULTS, bare, detect, keptRanges, mapTime, removedSet, round, splicePoints, splitGluedStutters } from "./lib/cuts.mjs";
+import { fillGaps, silences, snapToAudio } from "./lib/gapfill.mjs";
+import { C, OVERLAY_TYPES, STAGE_TYPES, captionGroups, captionsScene, layout, scenes } from "./lib/scenes.mjs";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const ROOT = resolve(HERE, "..");
+const JOBS = process.env.CP_JOBS ?? join(ROOT, "jobs");
+const brandDir = (name) => join(ROOT, "brands", name ?? process.env.CP_BRAND ?? "newdryve");
+const SKILLS = process.env.ND_SKILLS ?? join(homedir(), ".claude", "skills");
+const HF = join(SKILLS, "hyperframes", "scripts", "plugin-cli.mjs");
+const MU = join(SKILLS, "media-use", "scripts");
+const SFX = join(SKILLS, "media-use", "audio", "assets", "sfx");
+
+const [cmd, ...rest] = process.argv.slice(2);
+const flags = {};
+const pos = [];
+for (let i = 0; i < rest.length; i++) {
+  if (rest[i].startsWith("--") && cmd !== "hf") {
+    const k = rest[i].slice(2);
+    flags[k] = rest[i + 1] && !rest[i + 1].startsWith("--") ? rest[++i] : true;
+  } else pos.push(rest[i]);
+}
+
+const jobDir = (slug) => {
+  const d = join(JOBS, slug);
+  if (!existsSync(join(d, "job.json"))) die(`no job "${slug}" in ${JOBS}`);
+  return d;
+};
+const readJSON = (p) => JSON.parse(readFileSync(p, "utf8"));
+const writeJSON = (p, v) => writeFileSync(p, JSON.stringify(v, null, 2) + "\n");
+function die(msg) { console.error(`error: ${msg}`); process.exit(1); }
+const run = (bin, args, opts = {}) => execFileSync(bin, args, { stdio: ["ignore", "pipe", "pipe"], maxBuffer: 1 << 28, ...opts }).toString();
+
+function probe(file) {
+  const j = JSON.parse(run("ffprobe", ["-v", "error", "-print_format", "json", "-show_streams", "-show_format", file]));
+  const v = j.streams.find((s) => s.codec_type === "video");
+  const a = j.streams.find((s) => s.codec_type === "audio");
+  let rot = 0;
+  for (const sd of v?.side_data_list ?? []) if (sd.rotation != null) rot = Number(sd.rotation);
+  if (v?.tags?.rotate) rot = Number(v.tags.rotate);
+  const swap = Math.abs(rot) % 180 === 90;
+  const [n, d] = String(v?.avg_frame_rate ?? "30/1").split("/").map(Number);
+  return {
+    duration: Number(j.format.duration),
+    width: v ? (swap ? v.height : v.width) : 0,
+    height: v ? (swap ? v.width : v.height) : 0,
+    fps: d ? n / d : 30,
+    transfer: v?.color_transfer ?? null,
+    hasAudio: !!a,
+  };
+}
+
+function transcribe(input, out) {
+  run("node", [join(MU, "transcribe.mjs"), "--input", input, "--out", out, "--engine", "auto"], { stdio: ["ignore", "pipe", "inherit"] });
+  const t = readJSON(out);
+  const words = splitGluedStutters(t.words ?? t);
+  const { words: all, filled, missing } = fillGaps(input, words, { log: (m) => console.error(m) });
+  for (const f of filled) console.error(`  gap-fill (whisper) ${f.start.toFixed(1)}s: "${f.text}"`);
+  if (missing?.length) console.error(`  WARNING: ${missing.length} speech regions have no words: ${missing.map(([a, b]) => `${a.toFixed(1)}-${b.toFixed(1)}`).join(", ")}`);
+  const snapped = snapToAudio(all, silences(input));
+  console.error(`  snapped ${snapped.filter((w) => w.snapped).length} word edges to the audio`);
+  return snapped;
+}
+
+function slugify(s) {
+  return String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "video";
+}
+
+// ───────────────────────────── ingest ─────────────────────────────
+function ingest() {
+  const src = pos[0];
+  if (!src || !existsSync(src)) die("ingest needs an existing video file");
+  if (!flags.purpose) die('ingest needs --purpose "<what the video is for>"');
+  const date = new Date().toISOString().slice(0, 10);
+  const slug = flags.slug ?? `${date}-${slugify(flags.purpose)}`;
+  const d = join(JOBS, slug);
+  mkdirSync(d, { recursive: true });
+  const ext = extname(src).toLowerCase() || ".mp4";
+  const source = join(d, `source${ext}`);
+  copyFileSync(src, source);
+  const p = probe(source);
+  if (!p.hasAudio) die("the video has no audio track");
+  let working = source;
+  if (["arib-std-b67", "smpte2084"].includes(p.transfer)) {
+    // iPhone HDR (HLG / Dolby Vision): tone-map to SDR with AVFoundation; ffmpeg here has no zscale.
+    working = join(d, "source.sdr.mov");
+    console.error(`HDR source (${p.transfer}): tone-mapping to SDR…`);
+    run("avconvert", ["--preset", "Preset1920x1080", "--source", source, "--output", working, "--replace"]);
+  }
+  writeJSON(join(d, "job.json"), { slug, purpose: flags.purpose, original: resolve(src), source: basename(working), probe: p, created: new Date().toISOString() });
+  console.log(`job: ${slug}  (${p.width}x${p.height} ${p.fps.toFixed(2)}fps ${p.duration.toFixed(1)}s)`);
+  transcribeJob(slug);
+}
+
+function transcribeJob(slug = pos[0]) {
+  const d = jobDir(slug);
+  const job = readJSON(join(d, "job.json"));
+  console.error("transcribing…");
+  const words = transcribe(join(d, job.source), join(d, "transcript.raw.parakeet.json"));
+  writeJSON(join(d, "transcript.raw.json"), { words });
+  console.log(`${words.length} words`);
+  cuts(slug);
+}
+
+// ───────────────────────────── cuts ─────────────────────────────
+function cuts(slug = pos[0]) {
+  const d = jobDir(slug);
+  const { words } = readJSON(join(d, "transcript.raw.json"));
+  const file = join(d, "cuts.json");
+  const prev = existsSync(file) ? readJSON(file) : {};
+  const auto = detect(words);
+  // Manual cuts are anchored by their text (+ time): re-transcription can shift indices.
+  const manual = [];
+  for (const m of prev.manual ?? []) {
+    const fixed = reanchor(words, m);
+    if (fixed) manual.push(fixed);
+    else console.log(`  WARNING: manual cut "${m.text ?? `${m.from}-${m.to}`}" no longer matches the transcript; dropped`);
+  }
+  const decisions = {
+    settings: { ...DEFAULTS, ...(prev.settings ?? {}) },
+    auto,
+    manual,
+    restore: prev.restore ?? [],
+    _help: "auto: detected spans (auto:false = suggestion, set enabled:true to cut). manual: [{from,to,reason}] word-index spans to cut (restarts, flubbed takes). restore: word indices to keep.",
+  };
+  writeJSON(file, decisions);
+  const removed = removedSet(words.length, decisions);
+  const dur = readJSON(join(d, "job.json")).probe.duration;
+  const ranges = keptRanges(words, removed, dur, decisions.settings);
+  const kept = ranges.reduce((n, [s, e]) => n + e - s, 0);
+  console.log(`\n${auto.filter((m) => m.auto).length} auto cuts, ${auto.filter((m) => !m.auto).length} suggestions, ${decisions.manual.length} manual`);
+  for (const m of auto) console.log(`  ${m.auto ? "CUT " : "ASK?"} [${m.from}${m.to !== m.from ? `-${m.to}` : ""}] ${m.reason.padEnd(16)} "${m.text}"`);
+  console.log(`\nsource ${dur.toFixed(1)}s -> edit ~${kept.toFixed(1)}s (${ranges.length} segments)`);
+  console.log(`review: node pipeline/cli.mjs words ${slug}`);
+}
+
+function reanchor(words, m) {
+  const toks = String(m.text ?? "").split(/\s+/).map(bare).filter(Boolean);
+  if (!toks.length) {
+    // Index-only entry: stamp it with its current text so later re-runs can find it.
+    if (m.from < 0 || m.to >= words.length) return null;
+    return { ...m, text: words.slice(m.from, m.to + 1).map((w) => w.text).join(" "), at: words[m.from].start };
+  }
+  const b = words.map((w) => bare(w.text));
+  let best = null;
+  for (let i = 0; i + toks.length <= b.length; i++) {
+    if (toks.every((t, k) => b[i + k] === t)) {
+      const dist = Math.abs(words[i].start - (m.at ?? words[i].start));
+      if (!best || dist < best.dist) best = { i, dist };
+    }
+  }
+  if (!best || best.dist > 3) return null;
+  return { ...m, from: best.i, to: best.i + toks.length - 1, at: words[best.i].start };
+}
+
+// ───────────────────────────── words ─────────────────────────────
+function words(slug = pos[0]) {
+  const d = jobDir(slug);
+  const { words } = readJSON(join(d, "transcript.raw.json"));
+  const file = join(d, "cuts.json");
+  const removed = existsSync(file) ? removedSet(words.length, readJSON(file)) : new Set();
+  let line = "";
+  const out = [];
+  words.forEach((w, i) => {
+    const gap = i ? w.start - words[i - 1].end : 0;
+    if (gap > 0.6) { out.push(line); line = `  ‹${gap.toFixed(1)}s›\n`; }
+    const tok = `${i}:${w.text}`;
+    line += (removed.has(i) ? `~~${tok}~~` : tok) + " ";
+    if (/[.?!]$/.test(w.text)) { out.push(`[${words[i].end.toFixed(1)}s] ` + line.trim()); line = ""; }
+  });
+  if (line) out.push(line.trim());
+  console.log(out.filter(Boolean).join("\n"));
+}
+
+// ───────────────────────────── apply ─────────────────────────────
+function apply(slug = pos[0]) {
+  const d = jobDir(slug);
+  const job = readJSON(join(d, "job.json"));
+  const { words } = readJSON(join(d, "transcript.raw.json"));
+  const decisions = readJSON(join(d, "cuts.json"));
+  const removed = removedSet(words.length, decisions);
+  const ranges = keptRanges(words, removed, job.probe.duration, decisions.settings);
+  const keep = ranges.map(([s, e]) => `${s}-${e}`).join(",");
+  const source = join(d, job.source);
+  console.error(`cutting ${ranges.length} segments…`);
+  const cutOut = join(d, "cut.mov");
+  run("node", [join(MU, "transcript-cut.mjs"), "--input", source, "--transcript", join(d, "transcript.raw.json"), "--keep", keep, "--out", cutOut, "--json"], { cwd: d });
+  const p = probe(cutOut);
+  const vertical = p.height > p.width;
+  const W = vertical ? 1080 : 1920, H = vertical ? 1920 : 1080;
+  const fps = 30;
+  console.error(`conforming to ${W}x${H}@${fps}, loudness -16 LUFS…`);
+  const edit = join(d, "edit.mp4");
+  run("ffmpeg", [
+    "-y", "-i", cutOut,
+    "-vf", `scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},fps=${fps},format=yuv420p`,
+    "-af", "highpass=f=70,loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000",
+    "-c:v", "libx264", "-preset", "medium", "-crf", "17", "-g", String(fps), "-keyint_min", String(fps),
+    "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
+    "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", edit,
+  ]);
+  rmSync(cutOut, { force: true });
+  const ep = probe(edit);
+  // Caption words = kept source words mapped onto the edit timeline (no second ASR pass, no drops).
+  const editWords = [];
+  let acc = 0;
+  const offsets = ranges.map(([s0, e0]) => { const o = acc; acc += e0 - s0; return o; });
+  words.forEach((w, i) => {
+    if (removed.has(i)) return;
+    const mid = (w.start + w.end) / 2;
+    let k = ranges.findIndex(([s0, e0]) => mid >= s0 && mid <= e0);
+    if (k < 0) k = ranges.findIndex(([s0, e0]) => w.end > s0 && w.start < e0);
+    if (k < 0) return;
+    const [s0, e0] = ranges[k];
+    const st = Math.max(w.start, s0), en = Math.min(w.end, e0);
+    editWords.push({ text: w.text, start: round(offsets[k] + st - s0), end: round(Math.min(ep.duration, offsets[k] + en - s0)) });
+  });
+  writeJSON(join(d, "transcript.json"), { words: editWords });
+  writeJSON(join(d, "edit.json"), { W, H, fps, duration: round(ep.duration), ranges, splices: splicePoints(ranges) });
+  console.log(`edit.mp4: ${ep.duration.toFixed(2)}s (from ${job.probe.duration.toFixed(1)}s), ${W}x${H}`);
+  const leftovers = detect(editWords).filter((m) => m.auto);
+  if (leftovers.length) console.log(`still in the edit (check): ${leftovers.map((m) => `"${m.text}"`).join(", ")}`);
+  script(slug);
+}
+
+// ───────────────────────────── script ─────────────────────────────
+function script(slug = pos[0]) {
+  const d = jobDir(slug);
+  const { words } = readJSON(join(d, "transcript.json"));
+  let s = null;
+  const lines = [];
+  for (const w of words) {
+    if (!s) s = { start: w.start, text: [] };
+    s.text.push(w.text);
+    if (/[.?!]$/.test(w.text)) { lines.push(`${s.start.toFixed(2)}–${w.end.toFixed(2)}  ${s.text.join(" ")}`); s = null; }
+  }
+  if (s) lines.push(`${s.start.toFixed(2)}–${words.at(-1).end.toFixed(2)}  ${s.text.join(" ")}`);
+  console.log(`\npurpose: ${readJSON(join(d, "job.json")).purpose}\n`);
+  console.log(lines.join("\n"));
+}
+
+// ───────────────────────────── build ─────────────────────────────
+function loadScreens() {
+  const cat = readJSON(join(brandDir(), "screens.json"));
+  const out = {};
+  for (const [id, s] of Object.entries(cat.screens)) out[id] = { ...s, id, file: `${id}.png`, abs: join(brandDir(), s.path) };
+  return out;
+}
+
+function build(slug = pos[0]) {
+  const d = jobDir(slug);
+  const job = readJSON(join(d, "job.json"));
+  const ed = readJSON(join(d, "edit.json"));
+  const { words } = readJSON(join(d, "transcript.json"));
+  const bfile = join(d, "beats.json");
+  if (!existsSync(bfile)) die(`write ${bfile} first (see .claude/skills/newdryve-video/SKILL.md)`);
+  const spec = readJSON(bfile);
+  const { W, H, duration: D } = ed;
+  const L = layout(W, H);
+  const screens = loadScreens();
+  const proj = join(d, "project");
+
+  if (!existsSync(join(proj, "hyperframes.json"))) {
+    mkdirSync(d, { recursive: true });
+    run("node", [HF, "init", "project", "--skip-skills", "--skill=hyperframes"], { cwd: d });
+  }
+  for (const sub of ["compositions", "assets/fonts", "assets/screens", "assets/sfx"]) mkdirSync(join(proj, sub), { recursive: true });
+  rmSync(join(proj, "compositions"), { recursive: true, force: true });
+  mkdirSync(join(proj, "compositions"));
+  copyFileSync(join(d, "edit.mp4"), join(proj, "assets", "edit.mp4"));
+  for (const f of readdirSync(join(brandDir(), "fonts"))) if (/\.(ttf|otf|woff2?)$/.test(f)) copyFileSync(join(brandDir(), "fonts", f), join(proj, "assets", "fonts", f));
+  copyFileSync(join(brandDir(), "logo.svg"), join(proj, "assets", "logo.svg"));
+
+  // ── beats ──
+  const beats = (spec.beats ?? []).map((b, i) => ({ ...b, id: b.id ?? `b${i + 1}` }));
+  if (spec.hook) beats.unshift({ type: "hook", id: "hook", start: 0.15, end: 3, kicker: "Newdryve", text: job.purpose, ...spec.hook });
+  const problems = [];
+  for (const b of beats) {
+    if (!(b.type in scenes) && b.type !== "punch") problems.push(`${b.id}: unknown type "${b.type}"`);
+    if (!(b.end > b.start)) problems.push(`${b.id}: end must be after start`);
+    if (b.start < 0 || b.end > D + 0.01) problems.push(`${b.id}: ${b.start}–${b.end} outside 0–${D}`);
+    b.end = Math.min(b.end, D);
+  }
+  const stage = beats.filter((b) => STAGE_TYPES.has(b.type)).sort((a, z) => a.start - z.start);
+  for (let i = 1; i < stage.length; i++) if (stage[i].start < stage[i - 1].end - 0.01) problems.push(`${stage[i].id} overlaps ${stage[i - 1].id}`);
+  if (problems.length) die("beats.json:\n  " + problems.join("\n  "));
+
+  // Merge stage beats into bubble intervals.
+  const intervals = [];
+  for (const b of stage) {
+    const last = intervals.at(-1);
+    if (last && b.start - last.end < 0.7) { last.end = b.end; last.beats.push(b); }
+    else intervals.push({ start: b.start, end: b.end, beats: [b] });
+  }
+  for (const iv of intervals) iv.beats.forEach((b, k) => {
+    const dur = b.end - b.start;
+    b._t = { enter: k === 0 ? 0.4 : 0.12, exit: round(dur - (k === iv.beats.length - 1 && b.end < D - 0.05 ? 0.62 : 0.3)) };
+  });
+  for (const b of beats) if (OVERLAY_TYPES.has(b.type)) b._t = { exitOverlay: round(b.end - b.start - 0.24) };
+
+  const ctx = { screens };
+  const hosts = [];
+  let z = 4;
+  for (const b of beats) {
+    if (b.type === "punch") continue;
+    if (b.type === "phone") copyFileSync(screens[b.screen].abs, join(proj, "assets", "screens", screens[b.screen].file));
+    const html = scenes[b.type](b, L, b._t, ctx);
+    writeFileSync(join(proj, "compositions", `${b.id}.html`), html);
+    hosts.push(`      <div id="${b.id}" data-composition-id="${b.id}" data-composition-src="compositions/${b.id}.html" data-start="${round(b.start)}" data-duration="${round(b.end - b.start)}" data-track-index="${STAGE_TYPES.has(b.type) ? 2 : 3}" data-track-kind="graphics" data-width="${W}" data-height="${H}" style="z-index:${z++}"></div>`);
+  }
+
+  // ── captions ──
+  const capOpts = spec.captions ?? {};
+  if (capOpts.enabled !== false) {
+    const groups = captionGroups(words, L, capOpts);
+    writeFileSync(join(proj, "compositions", "captions.html"), captionsScene("captions", L, groups, D, capOpts.emphasis ?? []));
+    hosts.push(`      <div id="captions" data-composition-id="captions" data-composition-src="compositions/captions.html" data-start="0" data-duration="${D}" data-track-index="4" data-track-kind="captions" data-width="${W}" data-height="${H}" style="z-index:50"></div>`);
+  }
+
+  // ── camera: bubble iris for stage beats, punch-ins ──
+  const face = { ...(L.v ? { x: 0.5, y: 0.36, r: 0.3 } : { x: 0.5, y: 0.4, r: 0.17 }), ...(spec.face ?? {}) };
+  const fx = round(face.x * W), fy = round(face.y * H), R = round(face.r * W);
+  const B = L.bubble, s = round(B.d / 2 / R);
+  const big = Math.ceil(Math.hypot(W, H) * 1.2);
+  const circ = (r) => `circle(${r}px at ${fx}px ${fy}px)`;
+  const camJs = [`tl.set("#cam", { transformOrigin: "${fx}px ${fy}px", clipPath: "${circ(big)}" }, 0);`];
+  for (const iv of intervals) {
+    const atEnd = iv.end >= D - 0.05;
+    camJs.push(`tl.fromTo("#cam", { x: 0, y: 0, scale: 1, clipPath: "${circ(big)}" }, { x: ${round(B.cx - fx)}, y: ${round(B.cy - fy)}, scale: ${s}, clipPath: "${circ(R)}", duration: 0.6, ease: "power3.inOut", immediateRender: false }, ${round(iv.start)});`);
+    camJs.push(`tl.fromTo("#ring", { opacity: 0, scale: 0.92 }, { opacity: 1, scale: 1, duration: 0.3, ease: "power2.out", immediateRender: false }, ${round(iv.start + 0.45)});`);
+    if (!atEnd) {
+      camJs.push(`tl.fromTo("#ring", { opacity: 1 }, { opacity: 0, duration: 0.15, immediateRender: false }, ${round(iv.end - 0.55)});`);
+      camJs.push(`tl.fromTo("#cam", { x: ${round(B.cx - fx)}, y: ${round(B.cy - fy)}, scale: ${s}, clipPath: "${circ(R)}" }, { x: 0, y: 0, scale: 1, clipPath: "${circ(big)}", duration: 0.55, ease: "power3.inOut", immediateRender: false }, ${round(iv.end - 0.55)});`);
+    }
+  }
+  const inStage = (t, pad = 0.7) => intervals.some((iv) => t > iv.start - pad && t < iv.end + pad);
+  const punches = beats.filter((b) => b.type === "punch").map((b) => ({ start: b.start, end: b.end, scale: b.scale ?? 1.14 }));
+  if (spec.autoPunch !== false) {
+    // Alternate framing on splices so jump cuts read as intentional cuts.
+    let lastT = -10, zoomed = false;
+    for (const t of ed.splices) {
+      if (t - lastT < 2.5 || inStage(t) || punches.some((p) => t > p.start - 0.5 && t < p.end + 0.5) || t > D - 1) continue;
+      zoomed = !zoomed; lastT = t;
+      if (zoomed) punches.push({ start: t, end: null, scale: spec.autoPunchScale ?? 1.09, auto: true });
+      else punches.at(-1).end ??= t;
+    }
+    for (const p of punches) if (p.end == null) p.end = Math.min(D, ...intervals.filter((iv) => iv.start > p.start).map((iv) => iv.start), p.start + 6);
+  }
+  for (const p of punches.sort((a, z) => a.start - z.start)) {
+    if (inStage(p.start, 0.05) || inStage(p.end, 0.05)) continue;
+    camJs.push(`tl.fromTo("#cam", { scale: 1 }, { scale: ${p.scale}, duration: 0.001, immediateRender: false }, ${round(p.start)});`);
+    camJs.push(`tl.fromTo("#cam", { scale: ${p.scale} }, { scale: 1, duration: 0.001, immediateRender: false }, ${round(p.end)});`);
+  }
+
+  // ── sound effects ──
+  const sfx = [];
+  const sfxDur = (f) => probe(join(SFX, f)).duration;
+  const addSfx = (file, at, vol) => {
+    if (at < 0 || at >= D - 0.1) return;
+    if (!existsSync(join(proj, "assets", "sfx", file))) copyFileSync(join(SFX, file), join(proj, "assets", "sfx", file));
+    sfx.push({ file, at: round(at), dur: round(Math.min(sfxDur(file), D - at)), vol });
+  };
+  if (spec.sfx !== false) {
+    const whooshes = ["whoosh-short.mp3", "whoosh.mp3"];
+    intervals.forEach((iv, k) => addSfx(whooshes[k % 2], iv.start + 0.08, 0.28));
+    for (const b of beats) {
+      if (b.type === "stat") addSfx("pop.mp3", b.start + b._t.enter + 0.95, 0.32);
+      if (b.type === "keyword") addSfx("pop.mp3", b.start + 0.02, 0.28);
+    }
+  }
+  const sfxTags = sfx.map((x, i) => `      <audio id="sfx${i + 1}" class="clip" src="assets/sfx/${x.file}" data-start="${x.at}" data-duration="${x.dur}" data-track-index="${6 + (sfx.slice(0, i).some((y) => y.at + y.dur > x.at) ? 1 : 0)}" data-volume="${x.vol}"></audio>`);
+
+  const ring = `left:${B.cx - B.d / 2 - 7}px;top:${B.cy - B.d / 2 - 7}px;width:${B.d + 14}px;height:${B.d + 14}px;`;
+  const index = `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=${W}, height=${H}" />
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <style>
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { margin: 0; width: ${W}px; height: ${H}px; overflow: hidden; background: ${C.stage}; }
+      #root { position: relative; width: 100%; height: 100%; }
+      #stage-bg { position: absolute; inset: 0; background: radial-gradient(120% 80% at 70% 40%, #FBFAF6 0%, ${C.stage} 60%, #ECE9E1 100%); z-index: 0; }
+      #cam { position: absolute; left: 0; top: 0; width: ${W}px; height: ${H}px; z-index: 1; will-change: transform, clip-path; }
+      #footage { position: absolute; left: 0; top: 0; width: ${W}px; height: ${H}px; object-fit: cover; }
+      #ring { position: absolute; ${ring} border-radius: 50%; border: 7px solid #FFFFFF; box-shadow: 0 24px 60px rgba(27,26,22,0.22); opacity: 0; z-index: 2; }
+    </style>
+  </head>
+  <body>
+    <div id="root" data-composition-id="main" data-start="0" data-duration="${D}" data-width="${W}" data-height="${H}" data-fps="30">
+      <div id="stage-bg" data-layout-ignore></div>
+      <div id="cam">
+        <video id="footage" class="clip" src="assets/edit.mp4" data-start="0" data-duration="${D}" data-track-index="0" data-has-audio="true" data-volume="1" playsinline></video>
+      </div>
+      <div id="ring" data-layout-ignore></div>
+${hosts.join("\n")}
+${sfxTags.join("\n")}
+    </div>
+    <script>
+      const tl = gsap.timeline({ paused: true });
+      ${camJs.join("\n      ")}
+      window.__timelines["main"] = tl;
+    </script>
+  </body>
+</html>
+`;
+  writeFileSync(join(proj, "index.html"), index);
+  writeJSON(join(d, "build.json"), { intervals: intervals.map(({ start, end, beats }) => ({ start, end, beats: beats.map((b) => b.id) })), punches, sfx, face: { fx, fy, R } });
+  console.log(`built ${proj}\n  ${beats.length} beats (${intervals.length} stage intervals), ${punches.length} punch-ins, ${sfx.length} sfx, ${D}s ${W}x${H}`);
+  if (!flags["no-check"]) hf(slug, ["check", "--json"], true);
+}
+
+// ───────────────────────────── HyperFrames passthrough ─────────────────────────────
+function hf(slug, args, summarize = false) {
+  const proj = join(jobDir(slug), "project");
+  const r = spawnSync("node", [HF, ...args], { cwd: proj, encoding: "utf8", maxBuffer: 1 << 28, stdio: summarize ? "pipe" : "inherit" });
+  if (!summarize) process.exit(r.status ?? 0);
+  const outText = r.stdout ?? "";
+  try {
+    const j = JSON.parse(outText.slice(outText.indexOf("{")));
+    const findings = [...(j.errors ?? []), ...(j.findings ?? []), ...(j.lint?.findings ?? []), ...(j.issues ?? [])];
+    writeFileSync(join(proj, "..", "check.json"), outText);
+    console.log(`check: ${j.ok === false ? "FAIL" : "ok"} — full report in ${join(proj, "..", "check.json")}`);
+    for (const f of findings.slice(0, 40)) console.log(`  ${f.severity ?? f.level ?? ""} ${f.code ?? f.rule ?? ""}: ${f.message ?? ""}${f.fix ? `  Fix: ${f.fix}` : ""}`);
+  } catch {
+    console.log(outText.slice(-4000), r.stderr?.slice(-2000));
+  }
+}
+
+function render(slug = pos[0]) {
+  const d = jobDir(slug);
+  const q = flags.quality ?? "looks";
+  mkdirSync(join(d, "out"), { recursive: true });
+  const out = join(d, "out", `${slug}-${q}.mp4`);
+  const r = spawnSync("node", [HF, "render", "--quality", q, "-o", out], { cwd: join(d, "project"), stdio: "inherit" });
+  if (r.status) process.exit(r.status);
+  const p = probe(out);
+  console.log(`rendered ${out}  ${p.width}x${p.height} ${p.duration.toFixed(2)}s`);
+}
+
+const cmds = { ingest, transcribe: transcribeJob, cuts, words, apply, script, build, render, hf: () => hf(pos[0], pos.slice(1)) };
+if (!cmds[cmd]) {
+  console.log(readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 12).map((l) => l.replace(/^\/\/ ?/, "")).join("\n"));
+  process.exit(cmd ? 1 : 0);
+}
+cmds[cmd]();
