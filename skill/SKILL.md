@@ -48,8 +48,13 @@ They are re-found by text after any re-transcription, tolerating a word more or 
 at either end (a fuzzy match is logged as `fuzzy match: … matched …`; check it). A cut that
 no longer matches moves to `dropped` and `apply` stops until you fix its text or remove it
 (`--allow-dropped-cuts` edits without it). Never use bare indexes. Set an `auto`
-entry's `enabled: false` to keep something the detector flagged. `settings` sets the
-pauses left behind (`gapWithin` 0.14 s, `gapSentence` 0.28 s); raise them for a calmer pace.
+entry's `enabled: false` to keep something the detector flagged.
+
+The cut follows the audio: only stretches where the speaker is actually talking are kept
+(no silence, no breaths, no script-reading pauses), with 70 ms before and 100 ms after
+each. Never leave a pause over 0.7 s. `settings.pre` / `settings.post` change the padding,
+`settings.gate` overrides the measured speech gate (dB), and `settings.mode: "words"`
+falls back to the old word-timestamp cutting (`gapWithin` / `gapSentence`).
 
 Run `cuts <slug>` to see the result, then:
 
@@ -67,7 +72,6 @@ Land each graphic on the words that say it.
 
 ```json
 {
-  "face": { "x": 0.5, "y": 0.33, "r": 0.28 },
   "hook": { "text": "Nervous about **driving**?", "kicker": "Newdryve", "end": 3.6 },
   "music": { "file": "/abs/path/track.mp3", "volume": 0.12, "start": 0 },
   "captions": { "emphasis": ["Newdryve"], "replace": [{ "from": "New Drive", "to": "Newdryve" }] },
@@ -88,9 +92,8 @@ Land each graphic on the words that say it.
   into a bubble and the graphic takes the frame. They must not overlap. Beats less than
   0.7 s apart share one bubble.
 - **Overlays** (`keyword`, `hook`): drawn over the footage.
-- **`face`**: the speaker's face centre and radius as fractions of the frame. Measure it
-  on a frame (`ffmpeg -ss 5 -i jobs/<slug>/edit.mp4 -frames:v 1 f.png`, then look). The
-  bubble and the punch-ins zoom around it.
+- **Face**: `apply` tracks the face (Apple Vision, `faces.json`); bubbles and punch-ins
+  centre on it per beat. Only set `"face": {"x","y","r","fixed": true}` to override a bad track.
 - **Screens**: pick from `brands/<brand>/screens.json` by what is being said. Its
   `regions` are named highlights. Show the real product; never draw a fake UI.
 - **Text**: `**word**` is the one accent word. Headlines end with the brand's pink full
