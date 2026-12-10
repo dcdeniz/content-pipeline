@@ -159,3 +159,12 @@ test("mapWords: the whole pipeline keeps every kept word, in order", () => {
   assert.deepEqual(mapped.map((w) => w.text), words.filter((_, i) => !removed.has(i)).map((w) => w.text));
   for (let i = 1; i < mapped.length; i++) assert.ok(mapped[i].start >= mapped[i - 1].end - 1e-9);
 });
+
+test("mapWords: with snap, a word timed into a cut pause lands on the nearest kept edge", () => {
+  const words = [{ text: "pick", start: 0.5, end: 0.9 }, { text: "that.", start: 1.1, end: 1.6 }, { text: "The", start: 2.2, end: 2.4 }];
+  const ranges = [[0, 1], [2, 3]];
+  assert.deepEqual(mapWords(words, new Set(), ranges, 2).map((w) => w.text), ["pick", "The"]);
+  const snapped = mapWords(words, new Set(), ranges, 2, { snap: 0.6 });
+  assert.deepEqual(snapped.map((w) => w.text), ["pick", "that.", "The"]);
+  assert.ok(snapped[1].end <= 1 && snapped[1].start >= snapped[0].start);
+});

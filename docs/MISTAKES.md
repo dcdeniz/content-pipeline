@@ -210,3 +210,43 @@ Choose highlights from what the line says.
 
 The first render pass found 17–19 only because every beat was snapshotted and looked
 at. Keep that step (`skill/SKILL.md` §4); `check` passing is not enough.
+
+## 21. Silence and script-reading pauses survived the cut (fixed)
+
+The first delivered edit still had about 25 s where the speaker wasn't talking: reading
+the script, breathing, waiting. Two causes:
+- The cut was driven by word timestamps, and ASR spans swallow pauses (#2).
+- Silence was a fixed −38 dB gate. This room's noise floor is about −60 dB in the
+  source, so breaths and rustles counted as "sound", and the stretched word spans hid
+  the rest.
+
+The rule from the person: when they stop talking, cut. No silence, no breaths, just
+words. Fix: `lib/speech.mjs` cuts by the audio. It keeps only audible stretches (gate
+set per take between the noise floor and the speech level) that carry a kept word, with
+70 ms before and 100 ms after. Breaths and noises with no word are dropped. 185 s → 67 s.
+
+## 22. The quiet-word fallback kept 4 s of silence (fixed)
+
+A word with no speech region around it (a quiet word) was kept by every window above
+noise floor + 6 dB inside its ASR span. Room noise flickers up to that level, so
+"that." kept its whole stretched 4.4 s span. Now only the loudest contiguous burst
+inside the span is kept, at floor + 10 dB.
+
+## 23. Captions covered the speaker's face (fixed)
+
+Portrait captions sat 672 px from the bottom (the top of every platform's safe band),
+which landed on the chin. Moved down to 400 px from the bottom, onto the chest.
+Faces come first; check snapshots against the face track.
+
+## 24. The bubble wasn't centred on the face (fixed)
+
+The bubble used one hand-estimated face position (x 0.48, y 0.48) for the whole video.
+The real face centre was y 0.56, and the speaker drifted between x 0.33 and 0.61. Now
+`apply` tracks the face with Apple Vision (`pipeline/face/facetrack.swift`, every 0.25 s),
+and each bubble and punch-in centres on the median face position during that beat.
+
+## 25. Caption words dropped after the speech cut (fixed)
+
+With pauses cut tight, words ASR had timed into the pause next to their real audio
+("fits you.", "pick that.", "New drive") mapped to nothing and vanished from the
+captions. `mapWords` now snaps such a word to the nearest kept edge within 0.6 s.

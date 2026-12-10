@@ -31,7 +31,7 @@ export function layout(W, H) {
         main: { x: 120, y: 600, w: 768, h: 480 },
         phone: { x: 500, y: 300, h: 790 },
         side: { x: 120, y: 600, w: 350 },
-        cap: { bottom: 672, maxW: 760, size: 58, words: 4, chars: 22 },
+        cap: { bottom: 400, maxW: 760, size: 58, words: 4, chars: 22 }, // below the face, on the chest
         top: { x: 120, y: 300, w: 768 },
         type: { stat: 220, title: 66, quote: 92, body: 40, kicker: 28, hook: 88, keyword: 66, side: 54 },
       }
@@ -385,7 +385,7 @@ export function captionsScene(id, L, groups, duration, emphasis = []) {
       g.words.forEach((w, j) => {
         const nextStart = g.words[j + 1]?.start ?? g.end;
         const base = isEmph(w.text) ? C.pinkSoft : C.creamText;
-        lines.push(`tl.fromTo("#cw${k}_${j}", { color: "${base}" }, { color: "${C.greenSoft}", duration: 0.06, immediateRender: false }, ${w.start.toFixed(3)});`);
+        lines.push(`tl.fromTo("#cw${k}_${j}", { color: "${base}" }, { color: "${C.greenSoft}", duration: ${Math.max(0.001, Math.min(0.06, nextStart - w.start - 0.005)).toFixed(3)}, immediateRender: false }, ${w.start.toFixed(3)});`);
         if (j < g.words.length - 1) lines.push(`tl.set("#cw${k}_${j}", { color: "${base}" }, ${nextStart.toFixed(3)});`);
       });
       lines.push(`tl.to("#cg${k}", { opacity: 0, duration: 0.1, ease: "power2.in" }, ${(g.end - 0.1).toFixed(3)});`);

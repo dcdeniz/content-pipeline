@@ -30,6 +30,7 @@ import { fillGaps, silences, snapToAudio, whisperModel } from "./lib/gapfill.mjs
 import { chooseModels, compareModels, sha256File } from "./lib/models.mjs";
 import { TARGET as LOUDNESS, applyFilter as loudnormApply, describe as describeLoudness, measureFilter, onTarget, parseLoudnorm } from "./lib/loudness.mjs";
 import { measureGate } from "./lib/noise.mjs";
+import { envelope, gateFor, speechKeptRanges, speechRegions } from "./lib/speech.mjs";
 import { C, OVERLAY_TYPES, STAGE_TYPES, captionGroups, captionsScene, layout, scenes } from "./lib/scenes.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -125,6 +126,22 @@ function transcribe(input, out, recorded) {
   const snapped = snapToAudio(all, silences(input, { noise: gate.gate }));
   console.error(`  snapped ${snapped.filter((w) => w.snapped).length} word edges to the audio`);
   return { words: snapped, gate, asr };
+}
+
+// Face track via Apple Vision (pipeline/face/facetrack.swift), compiled once into ~/.cache.
+function trackFaces(video) {
+  const bin = join(homedir(), ".cache", "content-pipeline", "facetrack");
+  const src = join(HERE, "face", "facetrack.swift");
+  try {
+    if (!existsSync(bin)) {
+      mkdirSync(dirname(bin), { recursive: true });
+      run("xcrun", ["swiftc", "-O", src, "-o", bin]);
+    }
+    return JSON.parse(run(bin, [video, "0.25"]));
+  } catch (e) {
+    console.error(`face track skipped: ${String(e.message).split("\n")[0]}`);
+    return null;
+  }
 }
 
 function slugify(s) {
@@ -239,12 +256,28 @@ function cuts(slug = pos[0]) {
   writeJSON(file, decisions);
   const removed = removedSet(words.length, decisions);
   const dur = readJSON(join(d, "job.json")).probe.duration;
-  const ranges = keptRanges(words, removed, dur, decisions.settings);
+  const ranges = computeRanges(d, words, removed, dur, decisions.settings);
   const kept = ranges.reduce((n, [s, e]) => n + e - s, 0);
   console.log(`\n${auto.filter((m) => m.auto).length} auto cuts, ${auto.filter((m) => !m.auto).length} suggestions, ${decisions.manual.length} manual`);
   for (const m of auto) console.log(`  ${m.auto ? "CUT " : "ASK?"} [${m.from}${m.to !== m.from ? `-${m.to}` : ""}] ${m.reason.padEnd(16)} "${m.text}"`);
   console.log(`\nsource ${dur.toFixed(1)}s -> edit ~${kept.toFixed(1)}s (${ranges.length} segments)`);
   console.log(`review: node pipeline/cli.mjs words ${slug}`);
+}
+
+// Kept source ranges. Default: cut by the audio (only stretches with speech that carries a
+// kept word). settings.mode = "words" falls back to word-timestamp gap tightening.
+function computeRanges(d, words, removed, duration, settings = {}) {
+  if (settings.mode === "words") return keptRanges(words, removed, duration, settings);
+  const job = readJSON(join(d, "job.json"));
+  const envFile = join(d, "envelope.json");
+  let env;
+  if (existsSync(envFile)) env = readJSON(envFile);
+  else { env = envelope(sourcePath(d, job)); writeJSON(envFile, env); }
+  const g = gateFor(env);
+  const gate = settings.gate ?? g.gate;
+  const ranges = speechKeptRanges(words, removed, speechRegions(env, gate), duration, { ...settings, env, quietGate: g.floor + 10 });
+  console.error(`speech gate ${gate.toFixed(1)} dB (floor ${g.floor.toFixed(1)}, speech ${g.speech.toFixed(1)})`);
+  return ranges;
 }
 
 // ───────────────────────────── words ─────────────────────────────
@@ -276,7 +309,7 @@ function apply(slug = pos[0]) {
     console.error(`WARNING: editing without ${decisions.dropped.length} dropped manual cut(s): ${list}`);
   }
   const removed = removedSet(words.length, decisions);
-  const ranges = keptRanges(words, removed, job.probe.duration, decisions.settings);
+  const ranges = computeRanges(d, words, removed, job.probe.duration, decisions.settings);
   const keep = ranges.map(([s, e]) => `${s}-${e}`).join(",");
   const source = jobSource(d, job);
   console.error(`cutting ${ranges.length} segments…`);
@@ -304,10 +337,12 @@ function apply(slug = pos[0]) {
   const result = loudness(edit);
   console.log(`loudness: ${describeLoudness(result)} (${mode}${onTarget(result) ? "" : `; WARNING: off the ${LOUDNESS.I} LUFS / ${LOUDNESS.TP} dBTP target`})`);
   // Caption words = kept source words mapped onto the edit timeline (no second ASR pass, no drops).
-  const editWords = mapWords(words, removed, ranges, ep.duration);
+  const editWords = mapWords(words, removed, ranges, ep.duration, { snap: 0.6, log: (t) => console.error(t) });
   writeJSON(join(d, "transcript.json"), { words: editWords });
   const lu = (m) => ({ I: m.input_i, TP: m.input_tp, LRA: m.input_lra });
   writeJSON(join(d, "edit.json"), { W, H, fps, duration: round(ep.duration), ranges, splices: splicePoints(ranges), loudness: { target: LOUDNESS, measured: lu(measured), output: lu(result), mode } });
+  const faces = trackFaces(edit);
+  if (faces) { writeJSON(join(d, "faces.json"), faces); console.error(`face track: ${faces.samples.filter((x) => x.x != null).length}/${faces.samples.length} samples`); }
   console.log(`edit.mp4: ${ep.duration.toFixed(2)}s (from ${job.probe.duration.toFixed(1)}s), ${W}x${H}`);
   const leftovers = detect(editWords).filter((m) => m.auto);
   if (leftovers.length) console.log(`still in the edit (check): ${leftovers.map((m) => `"${m.text}"`).join(", ")}`);
@@ -402,24 +437,39 @@ function build(slug = pos[0]) {
   }
 
   // ── camera: bubble iris for stage beats, punch-ins ──
-  const face = { ...(L.v ? { x: 0.5, y: 0.36, r: 0.3 } : { x: 0.5, y: 0.4, r: 0.17 }), ...(spec.face ?? {}) };
-  const fx = round(face.x * W), fy = round(face.y * H), R = round(face.r * W);
-  const B = L.bubble, s = round(B.d / 2 / R);
+  // Face position: tracked per time (faces.json from apply), else beats.json "face", else a default.
+  const track = existsSync(join(d, "faces.json")) ? readJSON(join(d, "faces.json")).samples.filter((x) => x.x != null) : [];
+  const fallback = { ...(L.v ? { x: 0.5, y: 0.45, r: 0.27 } : { x: 0.5, y: 0.4, r: 0.17 }), ...(spec.face ?? {}) };
+  const med = (a) => { const s2 = [...a].sort((x, y) => x - y); return s2[Math.floor(s2.length / 2)]; };
+  const faceAt = (t0, t1) => {
+    const ss = track.filter((x) => x.t >= t0 - 0.05 && x.t <= t1 + 0.05);
+    if (!ss.length || spec.face?.fixed) return { fx: round(fallback.x * W), fy: round(fallback.y * H), R: round(fallback.r * W) };
+    const fw = med(ss.map((x) => x.w)) * W, fh = med(ss.map((x) => x.h)) * H;
+    // Centre slightly above the face box so hair and chin both fit; radius ~0.8x the face box.
+    return { fx: round(med(ss.map((x) => x.x)) * W), fy: round((med(ss.map((x) => x.y)) - 0.06 * med(ss.map((x) => x.h))) * H), R: round(0.8 * Math.max(fw, fh) * (spec.face?.scale ?? 1)) };
+  };
+  const B = L.bubble;
   const big = Math.ceil(Math.hypot(W, H) * 1.2);
-  const circ = (r) => `circle(${r}px at ${fx}px ${fy}px)`;
-  const camJs = [`tl.set("#cam", { transformOrigin: "${fx}px ${fy}px", clipPath: "${circ(big)}" }, 0);`];
+  const circ = (f, r) => `circle(${r}px at ${f.fx}px ${f.fy}px)`;
+  const f0 = faceAt(0, 2);
+  const camJs = [`tl.set("#cam", { transformOrigin: "${f0.fx}px ${f0.fy}px", clipPath: "${circ(f0, big)}" }, 0);`];
+  const faces = [];
   for (const iv of intervals) {
     const atEnd = iv.end >= D - 0.05;
-    camJs.push(`tl.fromTo("#cam", { x: 0, y: 0, scale: 1, clipPath: "${circ(big)}" }, { x: ${round(B.cx - fx)}, y: ${round(B.cy - fy)}, scale: ${s}, clipPath: "${circ(R)}", duration: 0.6, ease: "power3.inOut", immediateRender: false }, ${round(iv.start)});`);
+    const f = faceAt(iv.start, Math.min(iv.end, iv.start + 4));
+    faces.push({ start: iv.start, ...f });
+    const s = round(B.d / 2 / f.R);
+    const to = `x: ${round(B.cx - f.fx)}, y: ${round(B.cy - f.fy)}, scale: ${s}, clipPath: "${circ(f, f.R)}"`;
+    camJs.push(`tl.set("#cam", { transformOrigin: "${f.fx}px ${f.fy}px", clipPath: "${circ(f, big)}" }, ${round(iv.start - 0.001)});`);
+    camJs.push(`tl.fromTo("#cam", { x: 0, y: 0, scale: 1, clipPath: "${circ(f, big)}" }, { ${to}, duration: 0.6, ease: "power3.inOut", immediateRender: false }, ${round(iv.start)});`);
     camJs.push(`tl.fromTo("#ring", { opacity: 0, scale: 0.92 }, { opacity: 1, scale: 1, duration: 0.3, ease: "power2.out", immediateRender: false }, ${round(iv.start + 0.45)});`);
     if (atEnd) {
       // Close the bubble before the take ends (speakers reach for the camera).
       camJs.push(`tl.fromTo("#ring", { opacity: 1, scale: 1 }, { opacity: 0, scale: 0.6, duration: 0.45, ease: "power3.in", immediateRender: false }, ${round(D - 1.1)});`);
       camJs.push(`tl.fromTo("#cam", { opacity: 1 }, { opacity: 0, duration: 0.45, ease: "power3.in", immediateRender: false }, ${round(D - 1.1)});`);
-    }
-    if (!atEnd) {
+    } else {
       camJs.push(`tl.fromTo("#ring", { opacity: 1 }, { opacity: 0, duration: 0.15, immediateRender: false }, ${round(iv.end - 0.55)});`);
-      camJs.push(`tl.fromTo("#cam", { x: ${round(B.cx - fx)}, y: ${round(B.cy - fy)}, scale: ${s}, clipPath: "${circ(R)}" }, { x: 0, y: 0, scale: 1, clipPath: "${circ(big)}", duration: 0.55, ease: "power3.inOut", immediateRender: false }, ${round(iv.end - 0.55)});`);
+      camJs.push(`tl.fromTo("#cam", { ${to} }, { x: 0, y: 0, scale: 1, clipPath: "${circ(f, big)}", duration: 0.55, ease: "power3.inOut", immediateRender: false }, ${round(iv.end - 0.55)});`);
     }
   }
   const inStage = (t, pad = 0.7) => intervals.some((iv) => t > iv.start - pad && t < iv.end + pad);
@@ -437,6 +487,8 @@ function build(slug = pos[0]) {
   }
   for (const p of punches.sort((a, z) => a.start - z.start)) {
     if (inStage(p.start, 0.05) || inStage(p.end, 0.05)) continue;
+    const pf = faceAt(p.start, p.end);
+    camJs.push(`tl.set("#cam", { transformOrigin: "${pf.fx}px ${pf.fy}px" }, ${round(p.start - 0.002)});`);
     camJs.push(`tl.fromTo("#cam", { scale: 1 }, { scale: ${p.scale}, duration: 0.001, immediateRender: false }, ${round(p.start)});`);
     camJs.push(`tl.fromTo("#cam", { scale: ${p.scale} }, { scale: 1, duration: 0.001, immediateRender: false }, ${round(p.end)});`);
   }
@@ -508,7 +560,7 @@ ${sfxTags.join("\n")}
 </html>
 `;
   writeFileSync(join(proj, "index.html"), index);
-  writeJSON(join(d, "build.json"), { intervals: intervals.map(({ start, end, beats }) => ({ start, end, beats: beats.map((b) => b.id) })), punches, sfx, face: { fx, fy, R } });
+  writeJSON(join(d, "build.json"), { intervals: intervals.map(({ start, end, beats }) => ({ start, end, beats: beats.map((b) => b.id) })), punches, sfx, faces });
   console.log(`built ${proj}\n  ${beats.length} beats (${intervals.length} stage intervals), ${punches.length} punch-ins, ${sfx.length} sfx, ${D}s ${W}x${H}`);
   if (!flags["no-check"]) hf(slug, ["check", "--json"], true);
 }

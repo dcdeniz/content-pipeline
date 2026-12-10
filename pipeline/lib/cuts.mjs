@@ -152,7 +152,11 @@ export function splicePoints(ranges) {
 // Caption words for the edit: the kept source words mapped through the kept ranges onto the
 // edited timeline. A word is placed in the range holding its midpoint (else any range it
 // overlaps) and clipped to that range. Words that fall wholly inside a cut are dropped.
-export function mapWords(words, removed, ranges, duration = Infinity) {
+// opts.snap: a kept word whose ASR time fell into a cut pause within `snap` seconds of kept
+// audio is placed at that edge instead of dropped (ASR often times a word into the pause
+// beside its real audio). Output is in time order and never overlaps.
+export function mapWords(words, removed, ranges, duration = Infinity, opts = {}) {
+  const snap = opts.snap ?? 0;
   const out = [];
   let acc = 0;
   const offsets = ranges.map(([s0, e0]) => { const o = acc; acc += e0 - s0; return o; });
@@ -161,11 +165,25 @@ export function mapWords(words, removed, ranges, duration = Infinity) {
     const mid = (w.start + w.end) / 2;
     let k = ranges.findIndex(([s0, e0]) => mid >= s0 && mid <= e0);
     if (k < 0) k = ranges.findIndex(([s0, e0]) => w.end > s0 && w.start < e0);
-    if (k < 0) return;
-    const [s0, e0] = ranges[k];
-    const st = Math.max(w.start, s0), en = Math.min(w.end, e0);
+    let st, en;
+    if (k < 0) {
+      let best = null;
+      ranges.forEach(([s0, e0], j) => {
+        const dist = w.end < s0 ? s0 - w.end : w.start - e0;
+        if (dist >= 0 && dist <= snap && (!best || dist < best.dist)) best = { j, dist, before: w.end < s0 };
+      });
+      if (!best) { if (snap) opts.log?.(`  caption: dropped "${w.text}" @${w.start.toFixed(2)} (no kept audio near it)`); return; }
+      k = best.j;
+      const [s0, e0] = ranges[k], dur = Math.min(0.3, w.end - w.start, e0 - s0);
+      [st, en] = best.before ? [s0, s0 + dur] : [e0 - dur, e0];
+    } else {
+      st = Math.max(w.start, ranges[k][0]); en = Math.min(w.end, ranges[k][1]);
+    }
+    const s0 = ranges[k][0];
     out.push({ text: w.text, start: round(offsets[k] + st - s0), end: round(Math.min(duration, offsets[k] + en - s0)) });
   });
+  out.sort((a, z) => a.start - z.start);
+  for (let k = 1; k < out.length; k++) if (out[k].start < out[k - 1].end) out[k - 1].end = round(Math.max(out[k - 1].start + 0.05, out[k].start));
   return out;
 }
 
