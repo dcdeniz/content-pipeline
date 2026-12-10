@@ -70,11 +70,17 @@ as `matchedText`. A cut with no match moves to `cuts.json` → `dropped`, and `a
 stops with a non-zero exit until it is fixed or `--allow-dropped-cuts` is passed.
 Unit-tested in `test/anchor.test.mjs`.
 
-## 6. Transcription is not reproducible (open)
+## 6. Transcription was not reproducible (fixed)
 
 The gap-fill model is whichever Whisper file is found first. A better model
 (small.en) finished downloading mid-session, and the next run produced different
-words, different indexes and different cuts. The model used is not recorded in the job.
+words, different indexes and different cuts. The model used was not recorded in the job.
+
+Fixed (#2): `job.json` → `asr` records the engine that ran, the Parakeet model id and
+the Whisper model path and SHA-256 (`lib/models.mjs`). `transcribe <slug>` reuses them;
+`--model <id>` (Parakeet) and `--whisper-model <path>` override them with a warning. A
+recorded Whisper file that is missing or whose hash changed stops the run; a changed
+engine (for example a fallback to Whisper) is reported.
 
 ## 7. Whisper sound annotations entered the transcript (fixed)
 

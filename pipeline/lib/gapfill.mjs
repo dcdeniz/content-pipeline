@@ -43,8 +43,8 @@ export function parseRegions(log) {
   return out;
 }
 
-export function fillGaps(file, words, { minLen = 0.45, noise = -38, log = () => {} } = {}) {
-  const model = whisperModel();
+// `model`: the Whisper model file to use (default: the first one found; null: none).
+export function fillGaps(file, words, { minLen = 0.45, noise = -38, model = whisperModel(), log = () => {} } = {}) {
   let regions;
   try {
     // silencedetect logs to stderr; capture it.
