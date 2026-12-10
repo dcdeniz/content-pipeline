@@ -250,3 +250,60 @@ and each bubble and punch-in centres on the median face position during that bea
 With pauses cut tight, words ASR had timed into the pause next to their real audio
 ("fits you.", "pick that.", "New drive") mapped to nothing and vanished from the
 captions. `mapWords` now snaps such a word to the nearest kept edge within 0.6 s.
+
+## 26. The video used the app's old UI and brand (fixed)
+
+Every graphic followed the pre-redesign brand: Instrument Serif headings, pink text
+accents and buttons, near-black ink, cream background, the old gradient logo, and phone
+screens from the August store screenshots. The app was redesigned on 28–29 Nov 2026.
+The redesign uses Bricolage Grotesque headings, forest ink `#0A3B2C`, mint `#A5F0BC` as
+the key accent, pink only as tints or a dot, and paper `#FBFAF6`. Serif and italic type
+are explicitly banned.
+
+Why:
+- `store/screenshots/` was used as the source of "real" screens. Those are store
+  submission images from 23 Aug 2026 and were never updated.
+- The brand was copied from a local Newdryve checkout on a feature branch from 28 Oct,
+  799 commits behind `staging`. Nobody fetched it or checked its age. The current scheme
+  is `DESIGN.md`, `src/native/v2/theme2.js` and `design/redesign-2026/screens/` on `staging`.
+
+Fix:
+- `brand-sync --repo <app repo>` builds `brands/<name>/` from the app's remote ref
+  (`origin/staging`) via `git archive`, never from a working tree:
+  - fonts from the exact npm packages the app pins;
+  - the palette parsed from `theme2.js`;
+  - the icon;
+  - app screens rendered from `design/redesign-2026` at 3× with headless Chrome.
+- `brand.json` records the remote, ref, commit and design commit.
+- `build` refuses to run when the app has newer design changes than the synced brand
+  (`--allow-stale-brand` overrides).
+- Scenes follow `DESIGN.md`:
+  - flat paper, forest ink, a mint highlight for the one key phrase;
+  - Bricolage headings without a full stop, sentence-case labels;
+  - solid forest caption pills, the real wordmark;
+  - no gradients, shadows, glows, translucency, serif or uppercase.
+- `test/brand.test.mjs` fails the build of any scene that uses a banned style.
+
+## 27. Other stale checkouts on the machine (audited)
+
+After #26, every Newdryve-related checkout under `~/Documents/GitHub` was checked on 10 Dec 2026:
+- The main Newdryve clone was on a 28 Oct feature branch, 799 commits behind; now on
+  `staging`. Its local `.mcp.json` edit is stashed.
+- `Newdryve-landing` (newdryve.com) was on a 20 Oct feature branch, 95 behind; now on `main`.
+- `newdryve-v2-proposition` was 13 commits behind; fast-forwarded.
+- `newdryve-skits` (someone else's Remotion repo, uncommitted work) and
+  `newdryve-rebuild/app` (no remote) were left alone. Never use either as a brand source.
+- About 100 `nd-wt/*` worktrees belong to other agents' feature work and were left alone.
+
+The pipeline no longer reads brand material from any working tree, so a stale checkout
+can't reach a video again. `brand-sync` reads the remote ref, and `build` checks it.
+
+## 28. A layout fix for one card broke text wrapping everywhere (fixed)
+
+The end card's content was taller than its box, so flexbox squashed its button. The first fix
+was a global "children never shrink" rule. In row-flex scenes (the quote), that stopped the
+text from wrapping, and "Nervous drivers spot hazards faster" ran off the frame in a render.
+The earlier snapshots were taken before the rule existed. The rule is now scoped to the end
+card's own children.
+
+Lesson: after any style change, snapshot every scene type again, not just the one you fixed.

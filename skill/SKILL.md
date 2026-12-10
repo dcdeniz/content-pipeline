@@ -11,6 +11,12 @@ not yet catch.
 
 The inputs are a video file, a purpose sentence, and optionally a music track.
 
+## 0. Brand
+
+Before a build, the brand must match the app's current design: `build` checks and stops if not.
+After any app design change, run `node pipeline/cli.mjs brand-sync`. Never take brand material
+(screens, colours, logos, fonts) from a local checkout, store screenshots or memory.
+
 ## 1. Ingest
 
 ```bash
@@ -94,8 +100,12 @@ Land each graphic on the words that say it.
 - **Overlays** (`keyword`, `hook`): drawn over the footage.
 - **Face**: `apply` tracks the face (Apple Vision, `faces.json`); bubbles and punch-ins
   centre on it per beat. Only set `"face": {"x","y","r","fixed": true}` to override a bad track.
-- **Screens**: pick from `brands/<brand>/screens.json` by what is being said. Its
-  `regions` are named highlights. Show the real product; never draw a fake UI.
+- **Screens**: pick from `brands/<brand>/screens.json` by what is being said. They are the
+  app's current design drawings, rendered by `brand-sync`. `regions` are named highlights in
+  CSS px of the 390-wide drawing; add one by measuring the PNG (divide by 3). A phone shows the
+  top 844 px, and `"scroll": <px>` moves down. Show the real product; never draw a fake UI.
+- **Brand rules** (the app's `DESIGN.md`): `**phrase**` is the one mint highlight per graphic;
+  headings have no full stop; sentence case; no exclamation marks or emoji.
 - **Text**: `**word**` is the one accent word. Headlines end with the brand's pink full
   stop or question mark automatically. Keep lines short: vertical takes about 5 words
   a line.

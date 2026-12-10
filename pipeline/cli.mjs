@@ -30,8 +30,9 @@ import { fillGaps, silences, snapToAudio, whisperModel } from "./lib/gapfill.mjs
 import { chooseModels, compareModels, sha256File } from "./lib/models.mjs";
 import { TARGET as LOUDNESS, applyFilter as loudnormApply, describe as describeLoudness, measureFilter, onTarget, parseLoudnorm } from "./lib/loudness.mjs";
 import { measureGate } from "./lib/noise.mjs";
+import { designHead, syncBrand } from "./lib/brandsync.mjs";
 import { envelope, gateFor, speechKeptRanges, speechRegions } from "./lib/speech.mjs";
-import { C, OVERLAY_TYPES, STAGE_TYPES, captionGroups, captionsScene, layout, scenes } from "./lib/scenes.mjs";
+import { C, OVERLAY_TYPES, STAGE_TYPES, captionGroups, captionsScene, layout, scenes, useBrand } from "./lib/scenes.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, "..");
@@ -367,6 +368,8 @@ function loadScreens() {
 }
 
 function build(slug = pos[0]) {
+  checkBrandFresh();
+  useBrand(readJSON(join(brandDir(), "brand.json")));
   const d = jobDir(slug);
   const job = readJSON(join(d, "job.json"));
   const ed = readJSON(join(d, "edit.json"));
@@ -383,16 +386,19 @@ function build(slug = pos[0]) {
     mkdirSync(d, { recursive: true });
     run("node", [HF, "init", "project", "--skip-skills", "--skill=hyperframes"], { cwd: d });
   }
+  // Brand assets are rebuilt every time so nothing from an older brand survives in a project.
+  for (const sub of ["assets/fonts", "assets/screens"]) rmSync(join(proj, sub), { recursive: true, force: true });
+  rmSync(join(proj, "assets", "logo.svg"), { force: true });
   for (const sub of ["compositions", "assets/fonts", "assets/screens", "assets/sfx"]) mkdirSync(join(proj, sub), { recursive: true });
   rmSync(join(proj, "compositions"), { recursive: true, force: true });
   mkdirSync(join(proj, "compositions"));
   copyFileSync(join(d, "edit.mp4"), join(proj, "assets", "edit.mp4"));
   for (const f of readdirSync(join(brandDir(), "fonts"))) if (/\.(ttf|otf|woff2?)$/.test(f)) copyFileSync(join(brandDir(), "fonts", f), join(proj, "assets", "fonts", f));
-  copyFileSync(join(brandDir(), "logo.svg"), join(proj, "assets", "logo.svg"));
+  if (existsSync(join(brandDir(), "icon.svg"))) copyFileSync(join(brandDir(), "icon.svg"), join(proj, "assets", "icon.svg"));
 
   // ── beats ──
   const beats = (spec.beats ?? []).map((b, i) => ({ ...b, id: b.id ?? `b${i + 1}` }));
-  if (spec.hook) beats.unshift({ type: "hook", id: "hook", start: 0.15, end: 3, kicker: "Newdryve", text: job.purpose, ...spec.hook });
+  if (spec.hook) beats.unshift({ type: "hook", id: "hook", start: 0.15, end: 3, text: job.purpose, ...spec.hook });
   const problems = [];
   for (const b of beats) {
     if (!(b.type in scenes) && b.type !== "punch") problems.push(`${b.id}: unknown type "${b.type}"`);
@@ -432,7 +438,7 @@ function build(slug = pos[0]) {
   const capOpts = spec.captions ?? {};
   if (capOpts.enabled !== false) {
     const groups = captionGroups(fixCaptionWords(words, [...brandLexicon(), ...(capOpts.replace ?? [])]), L, capOpts);
-    writeFileSync(join(proj, "compositions", "captions.html"), captionsScene("captions", L, groups, D, capOpts.emphasis ?? []));
+    writeFileSync(join(proj, "compositions", "captions.html"), captionsScene("captions", L, groups));
     hosts.push(`      <div id="captions" data-composition-id="captions" data-composition-src="compositions/captions.html" data-start="0" data-duration="${D}" data-track-index="4" data-track-kind="captions" data-width="${W}" data-height="${H}" style="z-index:50"></div>`);
   }
 
@@ -532,12 +538,12 @@ function build(slug = pos[0]) {
     <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
     <style>
       * { margin: 0; padding: 0; box-sizing: border-box; }
-      html, body { margin: 0; width: ${W}px; height: ${H}px; overflow: hidden; background: ${C.stage}; }
+      html, body { margin: 0; width: ${W}px; height: ${H}px; overflow: hidden; background: ${C.paper}; }
       #root { position: relative; width: 100%; height: 100%; }
-      #stage-bg { position: absolute; inset: 0; background: radial-gradient(120% 80% at 70% 40%, #FBFAF6 0%, ${C.stage} 60%, #ECE9E1 100%); z-index: 0; }
+      #stage-bg { position: absolute; inset: 0; background: ${C.paper}; z-index: 0; }
       #cam { position: absolute; left: 0; top: 0; width: ${W}px; height: ${H}px; z-index: 1; will-change: transform, clip-path; }
       #footage { position: absolute; left: 0; top: 0; width: ${W}px; height: ${H}px; object-fit: cover; }
-      #ring { position: absolute; ${ring} border-radius: 50%; border: 7px solid #FFFFFF; box-shadow: 0 24px 60px rgba(27,26,22,0.22); opacity: 0; z-index: 2; }
+      #ring { position: absolute; ${ring} border-radius: 50%; border: 7px solid ${C.ink}; opacity: 0; z-index: 2; }
     </style>
   </head>
   <body>
@@ -563,6 +569,69 @@ ${sfxTags.join("\n")}
   writeJSON(join(d, "build.json"), { intervals: intervals.map(({ start, end, beats }) => ({ start, end, beats: beats.map((b) => b.id) })), punches, sfx, faces });
   console.log(`built ${proj}\n  ${beats.length} beats (${intervals.length} stage intervals), ${punches.length} punch-ins, ${sfx.length} sfx, ${D}s ${W}x${H}`);
   if (!flags["no-check"]) hf(slug, ["check", "--json"], true);
+}
+
+// ───────────────────────────── brand ─────────────────────────────
+const DEFAULT_SCREENS = [
+  "learner-home", "learner-homeNew", "learner-discover", "learner-insDetail", "learner-lessons", "learner-progress",
+  "learner-onboarding", "learner-finishProfile", "learner-lessonTypes", "learner-track", "learner-bookDate", "learner-checkout",
+  "instructor-iToday", "instructor-iEarnings", "instructor-iCalendar", "instructor-cancellations",
+];
+
+function brandSync() {
+  const name = flags.brand ?? process.env.CP_BRAND ?? "newdryve";
+  const out = brandDir(name);
+  mkdirSync(out, { recursive: true });
+  const cfgFile = join(out, "brand.json");
+  const prev = existsSync(cfgFile) ? readJSON(cfgFile) : {};
+  // Machine-specific source (repo path, remote) lives in local.json, which is gitignored: the
+  // app repo may be private, and its path is personal.
+  const localFile = join(out, "local.json");
+  const local = existsSync(localFile) ? readJSON(localFile) : {};
+  const repo = resolve(flags.repo ?? local.repo ?? die("brand-sync needs --repo <path to the app repo>"));
+  const ref = flags.ref ?? prev.source?.ref ?? "origin/staging";
+  const screens = flags.screens ? String(flags.screens).split(",") : prev.screens ?? DEFAULT_SCREENS;
+  console.error(`syncing brand "${name}" from ${repo} @ ${ref}…`);
+  const r = syncBrand({ repo, ref, out, screens });
+  const remote = run("git", ["-C", repo, "remote", "get-url", "origin"]).trim();
+  writeJSON(localFile, { repo, remote });
+  writeJSON(cfgFile, {
+    name,
+    source: { ref, commit: r.head.commit, designCommit: r.head.designCommit, designDate: r.head.designDate, syncedAt: new Date().toISOString() },
+    rules: "DESIGN.md at the source commit. Paper background, forest ink, mint for the one key thing, pink only as tints, hot pink only the wordmark's y. Bricolage Grotesque headings, Instrument Sans text. No serif, italic, uppercase tracked labels, gradients, shadows, glows or translucent overlays. Sentence case; headings end without a full stop.",
+    palette: r.palette,
+    fonts: { display: { family: "Bricolage Grotesque", bold: "BricolageGrotesque-Bold.ttf", heavy: "BricolageGrotesque-ExtraBold.ttf" }, text: { family: "Instrument Sans", 400: "InstrumentSans-Regular.ttf", 500: "InstrumentSans-Medium.ttf", 600: "InstrumentSans-SemiBold.ttf", 700: "InstrumentSans-Bold.ttf" }, versions: r.fontVersions },
+    wordmark: { text: "newdryve", accent: "y" },
+    screens: Object.keys(r.rendered),
+  });
+  // Screen catalogue: keep descriptions/regions written for screens that still exist; new ones get the drawing's title.
+  const catFile = join(out, "screens.json");
+  const cat = existsSync(catFile) ? readJSON(catFile) : { screens: {} };
+  const next = {};
+  for (const [id, info] of Object.entries(r.rendered)) {
+    const old = cat.screens[id] ?? {};
+    next[id] = { path: `screens/${id}.png`, width: info.width, height: info.height, title: info.title, shows: old.shows ?? info.title, use_for: old.use_for ?? "", regions: old.regions ?? {} };
+  }
+  writeJSON(catFile, { _help: "Rendered from the app repo's design drawings by `brand-sync`; regions are fractions of the image (x, y, w, h). Re-run brand-sync after a design change.", screens: next });
+  console.log(`brand ${name}: design ${r.head.designCommit.slice(0, 8)} (${r.head.designDate}), ${Object.keys(r.rendered).length} screens, fonts ${JSON.stringify(r.fontVersions)}`);
+}
+
+// Refuse to build with a brand older than the app's latest design change (MISTAKES.md #26).
+function checkBrandFresh() {
+  const cfgFile = join(brandDir(), "brand.json");
+  if (!existsSync(cfgFile)) die(`brand "${basename(brandDir())}" has no brand.json: run \`node pipeline/cli.mjs brand-sync --repo <app repo>\``);
+  const b = readJSON(cfgFile);
+  const localFile = join(brandDir(), "local.json");
+  const repo = existsSync(localFile) ? readJSON(localFile).repo : null;
+  if (!repo || !existsSync(repo)) die(`brand "${b.name}" has no local source repo (brands/${b.name}/local.json): run \`node pipeline/cli.mjs brand-sync --repo <app repo>\``);
+  if (!existsSync(join(brandDir(), "screens"))) die(`brand "${b.name}" has no rendered screens on this machine: run \`node pipeline/cli.mjs brand-sync\``);
+  let head;
+  try { head = designHead(repo, b.source.ref); } catch (e) { console.error(`WARNING: can't check brand freshness: ${String(e.message).split("\n")[0]}`); return; }
+  if (head.designCommit !== b.source.designCommit) {
+    const msg = `brand is stale: synced from design ${b.source.designCommit.slice(0, 8)}, but ${b.source.ref} has design changes up to ${head.designCommit.slice(0, 8)} (${head.designDate}). Run \`node pipeline/cli.mjs brand-sync\`.`;
+    if (flags["allow-stale-brand"]) console.error(`WARNING: ${msg}`);
+    else die(msg);
+  } else console.error(`brand up to date with ${b.source.ref} design ${head.designCommit.slice(0, 8)} (${head.designDate})`);
 }
 
 function brandLexicon() {
@@ -620,7 +689,7 @@ function render(slug = pos[0]) {
   console.log(`rendered ${out}  ${p.width}x${p.height} ${p.duration.toFixed(2)}s`);
 }
 
-const cmds = { doctor, ingest, transcribe: transcribeJob, purpose, cuts, words, apply, script, build, render, hf: () => hf(pos[0], pos.slice(1)) };
+const cmds = { "brand-sync": brandSync, doctor, ingest, transcribe: transcribeJob, purpose, cuts, words, apply, script, build, render, hf: () => hf(pos[0], pos.slice(1)) };
 if (!cmds[cmd]) {
   const src = readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1);
   console.log(src.slice(0, src.findIndex((l) => !l.startsWith("//"))).map((l) => l.replace(/^\/\/ ?/, "")).join("\n"));

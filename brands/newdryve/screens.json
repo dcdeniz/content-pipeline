@@ -1,173 +1,231 @@
 {
-  "_help": "Real app screens for phone beats. path is relative to this brand folder. regions are fractions of the screenshot (x, y, w, h) usable as a phone beat's \"highlight\": \"<name>\". Add new screenshots here (capture them from the app, light theme).",
+  "_help": "Rendered from the app repo's design drawings (design/redesign-2026) by `brand-sync`, at the commit in brand.json. Regions are CSS px of the 390-wide drawing {x, y, w, h}; a phone beat shows 390x844 from `scroll` px down. Re-run brand-sync after a design change; descriptions and regions written here are kept.",
   "screens": {
     "learner-home": {
       "path": "screens/learner-home.png",
-      "width": 1320,
-      "height": 2868,
-      "shows": "Learner home: live lesson card (9:00\u201311:00 with Sarah Mitchell, Track lesson), test readiness 30%, lessons booked, Book a lesson CTA, Find an instructor, your instructor.",
-      "use_for": "learners, booking, the learner experience, live lesson tracking",
+      "width": 1170,
+      "height": 2760,
+      "title": "Learner: home",
+      "shows": "Learner Home: next lesson on the mint card (View lesson, Message instructor), hours left with a school, test readiness 12 of 27 skills, lessons booked, Book a lesson and Find an instructor, the car character.",
+      "use_for": "learner experience, booking, the next lesson, finding an instructor",
       "regions": {
-        "happening-now": {
-          "x": 0.05,
-          "y": 0.235,
-          "w": 0.9,
-          "h": 0.225
+        "next-lesson": {
+          "x": 18,
+          "y": 196,
+          "w": 354,
+          "h": 200
         },
         "test-readiness": {
-          "x": 0.05,
-          "y": 0.472,
-          "w": 0.44,
-          "h": 0.1
+          "x": 18,
+          "y": 515,
+          "w": 172,
+          "h": 110
         },
         "book-lesson": {
-          "x": 0.05,
-          "y": 0.62,
-          "w": 0.9,
-          "h": 0.06
+          "x": 18,
+          "y": 636,
+          "w": 172,
+          "h": 66
         },
         "find-instructor": {
-          "x": 0.05,
-          "y": 0.686,
-          "w": 0.9,
-          "h": 0.06
+          "x": 200,
+          "y": 636,
+          "w": 172,
+          "h": 66
         }
       }
     },
-    "discover": {
-      "path": "screens/discover.png",
-      "width": 1320,
-      "height": 2868,
-      "shows": "Live instructor directory: search, Manual/Automatic/Mock tests filters, instructor cards with rating, reviews, distance, hourly price (\u00a336\u2013\u00a340/hr) and Book buttons.",
-      "use_for": "finding instructors, marketplace, getting new students, pricing, reviews",
+    "learner-homeNew": {
+      "path": "screens/learner-homeNew.png",
+      "width": 1170,
+      "height": 2700,
+      "title": "Learner: home, first visit (browse before profile)",
+      "shows": "Learner: home, first visit (browse before profile)",
+      "use_for": "",
+      "regions": {}
+    },
+    "learner-discover": {
+      "path": "screens/learner-discover.png",
+      "width": 1170,
+      "height": 3600,
+      "title": "Learner: discover",
+      "shows": "Discover: search by name, car or speciality, filters (Manual, Automatic, Mock tests, Top rated), schools and instructors near you with ratings, prices and next free slot.",
+      "use_for": "finding an instructor, choice, switching instructor, the marketplace",
       "regions": {
         "filters": {
-          "x": 0.0,
-          "y": 0.295,
-          "w": 1.0,
-          "h": 0.055
+          "x": 14,
+          "y": 166,
+          "w": 362,
+          "h": 82
         },
-        "first-instructor": {
-          "x": 0.05,
-          "y": 0.37,
-          "w": 0.9,
-          "h": 0.158
+        "first-result": {
+          "x": 16,
+          "y": 320,
+          "w": 358,
+          "h": 244
         },
-        "book-button": {
-          "x": 0.68,
-          "y": 0.452,
-          "w": 0.24,
-          "h": 0.06
+        "instructor-card": {
+          "x": 16,
+          "y": 580,
+          "w": 358,
+          "h": 244
         }
       }
     },
-    "lessons": {
-      "path": "screens/lessons.png",
-      "width": 1320,
-      "height": 2868,
-      "shows": "Lessons list: today's lessons with times, status (Active now, Confirmed), Track / Reschedule / cancel buttons, tomorrow, past lessons.",
-      "use_for": "scheduling, rescheduling, cancelling, lesson management",
+    "learner-insDetail": {
+      "path": "screens/learner-insDetail.png",
+      "width": 1170,
+      "height": 3300,
+      "title": "Learner: instructor profile",
+      "shows": "Instructor profile: DVSA verified, rating, car, hourly price, experience and lessons given, about text, specialities (Nervous beginners, Mock tests, Test routes), cancellation policy, reviews.",
+      "use_for": "an instructor who understands you, nervous learners, trust, verification, specialities",
       "regions": {
-        "active-lesson": {
-          "x": 0.03,
-          "y": 0.228,
-          "w": 0.94,
-          "h": 0.11
+        "dvsa-verified": {
+          "x": 199,
+          "y": 206,
+          "w": 124,
+          "h": 32
         },
-        "reschedule": {
-          "x": 0.43,
-          "y": 0.29,
-          "w": 0.4,
-          "h": 0.042
+        "price": {
+          "x": 18,
+          "y": 289,
+          "w": 354,
+          "h": 68
         },
-        "cancel-x": {
-          "x": 0.84,
-          "y": 0.29,
-          "w": 0.13,
-          "h": 0.042
+        "nervous-beginners": {
+          "x": 17,
+          "y": 590,
+          "w": 139,
+          "h": 33
+        },
+        "cancellation-policy": {
+          "x": 18,
+          "y": 658,
+          "w": 354,
+          "h": 80
         }
       }
     },
-    "progress": {
-      "path": "screens/progress.png",
-      "width": 1320,
-      "height": 2868,
-      "shows": "Test readiness: 30% ring, 8 of 27 skills competent, AI progress summary with strengths and focus-next skills.",
-      "use_for": "learner progress, DVSA skills, test readiness, lesson notes",
+    "learner-lessons": {
+      "path": "screens/learner-lessons.png",
+      "width": 1170,
+      "height": 5070,
+      "title": "Learner: lessons",
+      "shows": "Learner: lessons",
+      "use_for": "",
+      "regions": {}
+    },
+    "learner-progress": {
+      "path": "screens/learner-progress.png",
+      "width": 1170,
+      "height": 4020,
+      "title": "Learner: progress",
+      "shows": "Learner: progress",
+      "use_for": "",
+      "regions": {}
+    },
+    "learner-onboarding": {
+      "path": "screens/learner-onboarding.png",
+      "width": 1170,
+      "height": 2532,
+      "title": "Learner: about your driving, step 1 (can be skipped)",
+      "shows": "Onboarding step 1 of 8: 'How much driving experience do you have?' with Never driven, Some informal experience, Had lessons before, Returning driver.",
+      "use_for": "telling Newdryve how you like to learn, matching, getting started",
       "regions": {
-        "readiness-ring": {
-          "x": 0.02,
-          "y": 0.185,
-          "w": 0.96,
-          "h": 0.15
+        "options": {
+          "x": 17,
+          "y": 287,
+          "w": 356,
+          "h": 283
         },
-        "progress-summary": {
-          "x": 0.02,
-          "y": 0.358,
-          "w": 0.96,
-          "h": 0.536
+        "never-driven": {
+          "x": 17,
+          "y": 287,
+          "w": 356,
+          "h": 65
         }
       }
     },
-    "instructor-today": {
-      "path": "screens/instructor-today.png",
-      "width": 1320,
-      "height": 2868,
-      "shows": "Instructor Today: '3 confirmed \u00b7 \u00a3200 booked', live lesson card (Alex Thompson, \u00a372), up-next student, upcoming lessons with prices.",
-      "use_for": "instructors' day, income booked, running a diary",
-      "regions": {
-        "day-summary": {
-          "x": 0.02,
-          "y": 0.105,
-          "w": 0.75,
-          "h": 0.07
-        },
-        "live-lesson": {
-          "x": 0.02,
-          "y": 0.214,
-          "w": 0.96,
-          "h": 0.245
-        },
-        "upcoming": {
-          "x": 0.02,
-          "y": 0.56,
-          "w": 0.96,
-          "h": 0.17
-        }
-      }
+    "learner-finishProfile": {
+      "path": "screens/learner-finishProfile.png",
+      "width": 1170,
+      "height": 2532,
+      "title": "Learner: before you book (profile asked for here)",
+      "shows": "Before you book: a held slot and three quick things (photo, phone number, about your driving).",
+      "use_for": "booking, first lesson setup",
+      "regions": {}
     },
-    "instructor-earnings": {
-      "path": "screens/instructor-earnings.png",
-      "width": 1080,
-      "height": 2400,
-      "shows": "Instructor earnings: month-to-date \u00a3182.00, gross vs expenses, counts of lessons / cancellations / expenses, Payouts, Export and Cancellations buttons, monthly statements.",
-      "use_for": "earnings, payouts, cancellation income, cancellation tracking, getting paid",
-      "regions": {
-        "total": {
-          "x": 0.04,
-          "y": 0.11,
-          "w": 0.4,
-          "h": 0.105
-        },
-        "stats-row": {
-          "x": 0.04,
-          "y": 0.252,
-          "w": 0.92,
-          "h": 0.075
-        },
-        "cancellations-stat": {
-          "x": 0.355,
-          "y": 0.252,
-          "w": 0.3,
-          "h": 0.075
-        },
-        "cancellations-button": {
-          "x": 0.655,
-          "y": 0.364,
-          "w": 0.295,
-          "h": 0.056
-        }
-      }
+    "learner-lessonTypes": {
+      "path": "screens/learner-lessonTypes.png",
+      "width": 1170,
+      "height": 2532,
+      "title": "Learner: choose a lesson",
+      "shows": "Choose a lesson: standard, motorway and mock test lessons with prices and an intro offer.",
+      "use_for": "lesson types, pricing, intro offer",
+      "regions": {}
+    },
+    "learner-track": {
+      "path": "screens/learner-track.png",
+      "width": 1170,
+      "height": 2532,
+      "title": "Learner: live lesson",
+      "shows": "Learner: live lesson",
+      "use_for": "",
+      "regions": {}
+    },
+    "learner-bookDate": {
+      "path": "screens/learner-bookDate.png",
+      "width": 1170,
+      "height": 3660,
+      "title": "Learner: date and time",
+      "shows": "Learner: date and time",
+      "use_for": "",
+      "regions": {}
+    },
+    "learner-checkout": {
+      "path": "screens/learner-checkout.png",
+      "width": 1170,
+      "height": 2796,
+      "title": "Learner: checkout",
+      "shows": "Learner: checkout",
+      "use_for": "",
+      "regions": {}
+    },
+    "instructor-iToday": {
+      "path": "screens/instructor-iToday.png",
+      "width": 1170,
+      "height": 2532,
+      "title": "Instructor: today",
+      "shows": "Instructor: today",
+      "use_for": "",
+      "regions": {}
+    },
+    "instructor-iEarnings": {
+      "path": "screens/instructor-iEarnings.png",
+      "width": 1170,
+      "height": 3600,
+      "title": "Instructor: earnings",
+      "shows": "Instructor: earnings",
+      "use_for": "",
+      "regions": {}
+    },
+    "instructor-iCalendar": {
+      "path": "screens/instructor-iCalendar.png",
+      "width": 1170,
+      "height": 2532,
+      "title": "Instructor: calendar",
+      "shows": "Instructor: calendar",
+      "use_for": "",
+      "regions": {}
+    },
+    "instructor-cancellations": {
+      "path": "screens/instructor-cancellations.png",
+      "width": 1170,
+      "height": 2652,
+      "title": "Instructor: cancellations",
+      "shows": "Instructor: cancellations",
+      "use_for": "",
+      "regions": {}
     }
   }
 }
