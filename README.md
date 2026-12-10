@@ -55,7 +55,9 @@ ln -s "$PWD/skill" ~/.claude/skills/content-pipeline
 
 ## Requirements
 
-- macOS on Apple Silicon (for Parakeet MLX and `avconvert`), Node 20+, ffmpeg.
+- macOS on Apple Silicon (for Parakeet MLX), Node 20+, ffmpeg.
+- HDR (HLG/PQ) footage is tone-mapped with ffmpeg `zscale` or `libplacebo` when your
+  ffmpeg has them, otherwise with macOS `avconvert`.
 - Parakeet: `uv venv --python 3.12 ~/.venvs/parakeet && VIRTUAL_ENV=~/.venvs/parakeet uv pip install parakeet-mlx`
 - whisper.cpp (`brew install whisper-cpp`) and a model at `~/.cache/nd-video/ggml-small.en.bin`
   (or set `ND_WHISPER_MODEL`).

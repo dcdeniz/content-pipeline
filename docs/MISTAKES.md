@@ -101,10 +101,17 @@ Unit-tested in `test/captions.test.mjs`. `build` currently applies the same lexi
 `applyReplacements(words, rulesFrom(lexicon, captions.replace))` gets the tested version,
 which also keeps leading punctuation and blocks matches across sentence breaks.
 
-## 10. HDR iPhone footage needs a macOS-only workaround (open)
+## 10. HDR iPhone footage needed a macOS-only workaround (fixed)
 
 The installed ffmpeg has no `zscale`, so HLG/Dolby Vision cannot be tone-mapped in
-ffmpeg. Ingest uses macOS `avconvert` to make an SDR 1080p copy. Other platforms fail.
+ffmpeg. Ingest used macOS `avconvert` to make an SDR 1080p copy. Other platforms failed.
+
+Fixed (#5): `lib/tonemap.mjs` reads `ffmpeg -filters` and tone-maps with ffmpeg
+`zscale` (+ `tonemap=hable`) or `libplacebo` when present, falls back to `avconvert` on
+macOS, and otherwise stops with a message saying what to install. If one method fails
+the next is tried. The method used is recorded in `job.json` → `toneMap`. Checked on a
+synthetic HLG clip (avconvert path) and with no tone-mapper on PATH (clear failure); the
+zscale and libplacebo paths are unit-tested only, as this Mac's ffmpeg has neither.
 
 ## 11. Ingest copied the whole source file (fixed)
 

@@ -22,6 +22,7 @@ import { reanchorAll } from "./lib/anchor.mjs";
 import { purposeCheck } from "./lib/purpose.mjs";
 import { lines, span } from "./lib/sentences.mjs";
 import { describeSource, placeSource, sourcePath } from "./lib/source.mjs";
+import { NO_TONEMAP_HELP, isHDR, parseFilters, toneMapCommand, toneMapPlan } from "./lib/tonemap.mjs";
 import { fillGaps, silences, snapToAudio } from "./lib/gapfill.mjs";
 import { C, OVERLAY_TYPES, STAGE_TYPES, captionGroups, captionsScene, layout, scenes } from "./lib/scenes.mjs";
 
@@ -49,6 +50,11 @@ const jobDir = (slug) => {
   if (!existsSync(join(d, "job.json"))) die(`no job "${slug}" in ${JOBS}`);
   return d;
 };
+const onPath = (bin) => spawnSync("sh", ["-c", 'command -v "$0"', bin], { stdio: "ignore" }).status === 0;
+function ffmpegFilters() {
+  try { return parseFilters(run("ffmpeg", ["-hide_banner", "-filters"])); } catch { return new Set(); }
+}
+
 // The job's working video. A referenced original (sourceMode "reference") must still be where it was.
 function jobSource(d, job) {
   const p = sourcePath(d, job);
@@ -109,14 +115,23 @@ function ingest() {
   const source = sourcePath(d, placed);
   const p = probe(source);
   if (!p.hasAudio) die("the video has no audio track");
-  let working = source;
-  if (["arib-std-b67", "smpte2084"].includes(p.transfer)) {
-    // iPhone HDR (HLG / Dolby Vision): tone-map to SDR with AVFoundation; ffmpeg here has no zscale.
+  let working = source, toneMap = null;
+  if (isHDR(p.transfer)) {
+    // iPhone HDR (HLG / Dolby Vision) or PQ: tone-map to SDR. ffmpeg zscale or libplacebo when
+    // this ffmpeg has them, else AVFoundation's avconvert on macOS.
     working = join(d, "source.sdr.mov");
-    console.error(`HDR source (${p.transfer}): tone-mapping to SDR…`);
-    run("avconvert", ["--preset", "Preset1920x1080", "--source", source, "--output", working, "--replace"]);
+    const plan = toneMapPlan({ filters: ffmpegFilters(), avconvert: onPath("avconvert") });
+    if (!plan.length) die(`HDR source (${p.transfer}). ${NO_TONEMAP_HELP}`);
+    for (const step of plan) {
+      console.error(`HDR source (${p.transfer}): tone-mapping to SDR with ${step.method}…`);
+      const [bin, args] = toneMapCommand(step, source, working);
+      try { run(bin, args); toneMap = step.method; break; } catch (e) {
+        console.error(`  ${step.method} failed: ${String(e.stderr ?? e.message).trim().split("\n").at(-1)}`);
+      }
+    }
+    if (!toneMap) die(`tone-mapping failed (tried ${plan.map((x) => x.method).join(", ")}). ${NO_TONEMAP_HELP}`);
   }
-  writeJSON(join(d, "job.json"), { slug, purpose: flags.purpose, original: resolve(src), source: working === source ? placed.source : basename(working), sourceMode: placed.mode, probe: p, created: new Date().toISOString() });
+  writeJSON(join(d, "job.json"), { slug, purpose: flags.purpose, original: resolve(src), source: working === source ? placed.source : basename(working), sourceMode: placed.mode, ...(toneMap ? { toneMap } : {}), probe: p, created: new Date().toISOString() });
   console.log(`job: ${slug}  (${p.width}x${p.height} ${p.fps.toFixed(2)}fps ${p.duration.toFixed(1)}s)`);
   transcribeJob(slug);
 }
