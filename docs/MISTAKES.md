@@ -82,10 +82,19 @@ used for a video about nervous learners and instructor matching. The pipeline st
 it, printed it and would have used it as the opening title. Nothing compares the
 purpose with the transcript.
 
-## 9. Brand words and misheard phrases reach the captions (open)
+## 9. Brand words and misheard phrases reached the captions (fixed)
 
 ASR writes the brand as "New Drive" and "dual carriageway" as "draw carriage way".
-There is no brand lexicon or correction list for caption text.
+There was no brand lexicon or correction list for caption text.
+
+Fixed (#4): `lib/captions.mjs` (`rulesFrom`, `applyReplacements`) applies the always-on
+`brands/<name>/lexicon.json` and the per-video `beats.json` → `captions.replace`:
+case-insensitive whole-word phrases, surrounding punctuation kept, multi-word matches
+merged into one caption word from the first word's start to the last word's end.
+Unit-tested in `test/captions.test.mjs`. `build` currently applies the same lexicon
+(`replace` as a `[{ from, to }]` list) with its own `fixCaptionWords`; switching it to
+`applyReplacements(words, rulesFrom(lexicon, captions.replace))` gets the tested version,
+which also keeps leading punctuation and blocks matches across sentence breaks.
 
 ## 10. HDR iPhone footage needs a macOS-only workaround (open)
 

@@ -1,0 +1,12 @@
+{
+  "_help": "Always-on caption corrections for this brand. Matching is case-insensitive on whole words; surrounding punctuation is kept. Multi-word phrases become one caption word. Per-video fixes go in beats.json -> captions.replace (same {from, to} form).",
+  "replace": [
+    { "from": "New Drive", "to": "Newdryve" },
+    { "from": "New drive", "to": "Newdryve" },
+    { "from": "New Dryve", "to": "Newdryve" },
+    { "from": "New-Drive", "to": "Newdryve" },
+    { "from": "Newdrive", "to": "Newdryve" },
+    { "from": "draw carriage way", "to": "dual carriageway" },
+    { "from": "dual carriage way", "to": "dual carriageway" }
+  ]
+}
