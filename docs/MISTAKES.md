@@ -165,7 +165,7 @@ and landed at âˆ’16.5 LUFS. A modulated test tone stayed linear and landed at âˆ
 The cut compiler, gap-fill merge, audio snapping, annotation filter, manual-cut anchoring
 and word mapping had no tests. Every bug above was found by reading output by hand.
 
-Fix: `npm test` runs `node --test test/` (no dependencies), and the GitHub Actions
+Fix: `npm test` runs `node --test test/*.test.mjs` (no dependencies), and the GitHub Actions
 workflow `.github/workflows/test.yml` runs it on every push and pull request. The
 tests are pure: no models or media needed.
 
