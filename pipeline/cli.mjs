@@ -2,7 +2,7 @@
 // Newdryve video pipeline: raw talking-head take -> cut, captioned, animated edit.
 //
 //   node pipeline/cli.mjs ingest <file> --purpose "<one sentence>" [--slug name] [--copy]
-//   node pipeline/cli.mjs transcribe <slug>  re-run transcription (+ whisper gap-fill) and cuts
+//   node pipeline/cli.mjs transcribe <slug> [--gate dB]  re-run transcription (+ whisper gap-fill) and cuts
 //   node pipeline/cli.mjs purpose <slug> ["…"]  set the purpose; compare it with the transcript
 //   node pipeline/cli.mjs cuts <slug>        re-run stutter/filler detection (keeps manual edits)
 //   node pipeline/cli.mjs words <slug>       indexed raw transcript, for reviewing cuts
@@ -24,6 +24,7 @@ import { lines, span } from "./lib/sentences.mjs";
 import { describeSource, placeSource, sourcePath } from "./lib/source.mjs";
 import { NO_TONEMAP_HELP, isHDR, parseFilters, toneMapCommand, toneMapPlan } from "./lib/tonemap.mjs";
 import { fillGaps, silences, snapToAudio } from "./lib/gapfill.mjs";
+import { measureGate } from "./lib/noise.mjs";
 import { C, OVERLAY_TYPES, STAGE_TYPES, captionGroups, captionsScene, layout, scenes } from "./lib/scenes.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -86,15 +87,19 @@ function probe(file) {
 }
 
 function transcribe(input, out) {
+  // Silence gate for gap-fill and snapping: measured from the recording unless --gate is given.
+  const gate = flags.gate != null && flags.gate !== true ? { gate: Number(flags.gate), forced: true } : measureGate(input);
+  if (!Number.isFinite(gate.gate)) die(`--gate needs a number in dB, e.g. --gate -40`);
+  console.error(gate.forced ? `  silence gate ${gate.gate} dB (--gate)` : gate.fallback ? `  silence gate ${gate.gate} dB (default; could not measure: ${gate.fallback})` : `  noise floor ${gate.noiseFloor} dB, speech ${gate.speechLevel} dB -> silence gate ${gate.gate} dB`);
   run("node", [join(MU, "transcribe.mjs"), "--input", input, "--out", out, "--engine", "auto"], { stdio: ["ignore", "pipe", "inherit"] });
   const t = readJSON(out);
   const words = splitGluedStutters(t.words ?? t);
-  const { words: all, filled, missing } = fillGaps(input, words, { log: (m) => console.error(m) });
+  const { words: all, filled, missing } = fillGaps(input, words, { noise: gate.gate, log: (m) => console.error(m) });
   for (const f of filled) console.error(`  gap-fill (whisper) ${f.start.toFixed(1)}s: "${f.text}"`);
   if (missing?.length) console.error(`  WARNING: ${missing.length} speech regions have no words: ${missing.map(([a, b]) => `${a.toFixed(1)}-${b.toFixed(1)}`).join(", ")}`);
-  const snapped = snapToAudio(all, silences(input));
+  const snapped = snapToAudio(all, silences(input, { noise: gate.gate }));
   console.error(`  snapped ${snapped.filter((w) => w.snapped).length} word edges to the audio`);
-  return snapped;
+  return { words: snapped, gate };
 }
 
 function slugify(s) {
@@ -140,8 +145,9 @@ function transcribeJob(slug = pos[0]) {
   const d = jobDir(slug);
   const job = readJSON(join(d, "job.json"));
   console.error("transcribing…");
-  const words = transcribe(jobSource(d, job), join(d, "transcript.raw.parakeet.json"));
+  const { words, gate } = transcribe(jobSource(d, job), join(d, "transcript.raw.parakeet.json"));
   writeJSON(join(d, "transcript.raw.json"), { words });
+  writeJSON(join(d, "job.json"), { ...readJSON(join(d, "job.json")), audioGate: gate });
   console.log(`${words.length} words`);
   cuts(slug);
   purposeReport(slug);

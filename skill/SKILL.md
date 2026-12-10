@@ -22,6 +22,9 @@ node pipeline/cli.mjs ingest <video> --purpose "<sentence>" [--slug <name>]
   the purpose against it. If the person's sentence was an example or doesn't match
   what is said, set the real one with `node pipeline/cli.mjs purpose <slug> "<sentence>"`
   and tell them.
+- Ingest prints the measured noise floor and the silence gate it chose. If pauses are not
+  found (long `‹…›` gaps missing in `words`) or quiet words are clipped, re-run
+  `transcribe <slug> --gate <dB>` with a higher or lower gate.
 - Read every `gap-fill` and `WARNING` line. A speech region with no words means speech
   would be cut as silence: fix that before going on.
 

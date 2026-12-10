@@ -29,12 +29,19 @@ first edit came out at 154 s when about 100 s was speech.
 Fix: `snapToAudio` trims silence of more than 0.3 s from word edges, keeping a 60 ms margin.
 Unit-tested in `test/gapfill.test.mjs`.
 
-## 3. Over-eager snapping squeezed quiet words (fixed, threshold still fixed)
+## 3. Over-eager snapping squeezed quiet words (fixed)
 
 The first snapping version moved any word that fell under the −38 dB noise gate. Quiet
 words ("Do you need…") were squeezed into 0.1 s slivers, and their soft onsets would
-have been clipped. Now only long silences are trimmed. The −38 dB gate is still a
-constant, not measured per recording (issue: adaptive noise floor).
+have been clipped. Now only long silences are trimmed.
+
+The −38 dB gate was a constant. Fixed (#11): `lib/noise.mjs` measures per-50 ms peak
+levels (the measure `silencedetect` compares with its threshold), takes the 10th
+percentile as the noise floor and the 95th as speech, and sets the gate 6 dB above the
+floor, at least 25 dB below speech, within −60…−25 dB. Gap-fill and snapping both use
+it, and `job.json` → `audioGate` records it. `--gate <dB>` on `ingest`/`transcribe`
+forces a value. On a synthetic take with pink room noise, the fixed −38 dB gate found no
+pause in a 1.5 s silence; the measured −43.6 dB gate found it.
 
 ## 4. Re-transcribing the cut video lost words again (fixed)
 

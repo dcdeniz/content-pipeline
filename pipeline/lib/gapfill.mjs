@@ -43,12 +43,12 @@ export function parseRegions(log) {
   return out;
 }
 
-export function fillGaps(file, words, { minLen = 0.45, log = () => {} } = {}) {
+export function fillGaps(file, words, { minLen = 0.45, noise = -38, log = () => {} } = {}) {
   const model = whisperModel();
   let regions;
   try {
     // silencedetect logs to stderr; capture it.
-    const r = execFileSync("sh", ["-c", `ffmpeg -hide_banner -i "$0" -map 0:a:0 -af silencedetect=noise=-38dB:d=0.35 -f null - 2>&1`, file], { maxBuffer: 1 << 26 }).toString();
+    const r = execFileSync("sh", ["-c", `ffmpeg -hide_banner -i "$0" -map 0:a:0 -af silencedetect=noise=${noise}dB:d=0.35 -f null - 2>&1`, file], { maxBuffer: 1 << 26 }).toString();
     regions = parseRegions(r);
   } catch (e) { log(`gap-fill skipped: ${e.message}`); return { words, filled: [] }; }
   const empty = emptyRegions(regions, words, minLen);
