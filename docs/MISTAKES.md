@@ -297,3 +297,13 @@ After #26, every Newdryve-related checkout under `~/Documents/GitHub` was checke
 
 The pipeline no longer reads brand material from any working tree, so a stale checkout
 can't reach a video again. `brand-sync` reads the remote ref, and `build` checks it.
+
+## 28. A layout fix for one card broke text wrapping everywhere (fixed)
+
+The end card's content was taller than its box, so flexbox squashed its button. The first fix
+was a global "children never shrink" rule. In row-flex scenes (the quote), that stopped the
+text from wrapping, and "Nervous drivers spot hazards faster" ran off the frame in a render.
+The earlier snapshots were taken before the rule existed. The rule is now scoped to the end
+card's own children.
+
+Lesson: after any style change, snapshot every scene type again, not just the one you fixed.

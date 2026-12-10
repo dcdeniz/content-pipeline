@@ -111,7 +111,6 @@ function wrap(id, L, css, body, script) {
   ${fontFaces()}
   #root { position: absolute; inset: 0; font-family: "${F.text}", sans-serif; color: ${C.ink}; }
   #root .abs { position: absolute; }
-  #root .abs > * { flex-shrink: 0; }
   #root .kicker { font-family: "${F.text}", sans-serif; font-weight: 600; color: ${C.fg2}; }
   #root .display { font-family: "${F.display}", sans-serif; font-weight: 700; letter-spacing: -0.025em; line-height: 1.08; }
 ${css}
@@ -288,8 +287,8 @@ export const scenes = {
     const body = `
 <div id="${id}-g" class="abs" style="left:${m.x}px;top:${m.y - (L.v ? 20 : 0)}px;width:${m.w}px;min-height:${m.h}px;display:flex;flex-direction:column;justify-content:center;">
   <div id="${id}-logo" style="flex:none;">${wordmarkHTML(L.v ? 96 : 110)}</div>
-  <div id="${id}-line" class="display" style="font-size:${L.type.quote}px;margin-top:${L.v ? 34 : 40}px;">${rich(heading(b.line ?? ""))}</div>
-  ${b.sub ? `<div id="${id}-sub" style="font-size:${L.type.body}px;font-weight:500;color:${C.fg2};margin-top:${L.v ? 22 : 26}px;line-height:1.3;">${rich(b.sub)}</div>` : ""}
+  <div id="${id}-line" class="display" style="flex:none;font-size:${L.type.quote}px;margin-top:${L.v ? 34 : 40}px;">${rich(heading(b.line ?? ""))}</div>
+  ${b.sub ? `<div id="${id}-sub" style="flex:none;font-size:${L.type.body}px;font-weight:500;color:${C.fg2};margin-top:${L.v ? 22 : 26}px;line-height:1.3;">${rich(b.sub)}</div>` : ""}
   ${b.button ? `<div id="${id}-btn" style="flex:none;align-self:flex-start;margin-top:${L.v ? 40 : 48}px;background:${C.ink};color:${C.onPrimary};font-weight:700;font-size:${L.type.body}px;height:${L.v ? 104 : 110}px;padding:0 ${L.v ? 56 : 64}px;border-radius:999px;display:flex;align-items:center;">${esc(heading(b.button))}</div>` : ""}
 </div>`;
     const js = `
