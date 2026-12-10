@@ -330,7 +330,7 @@ function build(slug = pos[0]) {
   // ── captions ──
   const capOpts = spec.captions ?? {};
   if (capOpts.enabled !== false) {
-    const groups = captionGroups(words, L, capOpts);
+    const groups = captionGroups(fixCaptionWords(words, [...brandLexicon(), ...(capOpts.replace ?? [])]), L, capOpts);
     writeFileSync(join(proj, "compositions", "captions.html"), captionsScene("captions", L, groups, D, capOpts.emphasis ?? []));
     hosts.push(`      <div id="captions" data-composition-id="captions" data-composition-src="compositions/captions.html" data-start="0" data-duration="${D}" data-track-index="4" data-track-kind="captions" data-width="${W}" data-height="${H}" style="z-index:50"></div>`);
   }
@@ -346,6 +346,11 @@ function build(slug = pos[0]) {
     const atEnd = iv.end >= D - 0.05;
     camJs.push(`tl.fromTo("#cam", { x: 0, y: 0, scale: 1, clipPath: "${circ(big)}" }, { x: ${round(B.cx - fx)}, y: ${round(B.cy - fy)}, scale: ${s}, clipPath: "${circ(R)}", duration: 0.6, ease: "power3.inOut", immediateRender: false }, ${round(iv.start)});`);
     camJs.push(`tl.fromTo("#ring", { opacity: 0, scale: 0.92 }, { opacity: 1, scale: 1, duration: 0.3, ease: "power2.out", immediateRender: false }, ${round(iv.start + 0.45)});`);
+    if (atEnd) {
+      // Close the bubble before the take ends (speakers reach for the camera).
+      camJs.push(`tl.fromTo("#ring", { opacity: 1, scale: 1 }, { opacity: 0, scale: 0.6, duration: 0.45, ease: "power3.in", immediateRender: false }, ${round(D - 1.1)});`);
+      camJs.push(`tl.fromTo("#cam", { opacity: 1 }, { opacity: 0, duration: 0.45, ease: "power3.in", immediateRender: false }, ${round(D - 1.1)});`);
+    }
     if (!atEnd) {
       camJs.push(`tl.fromTo("#ring", { opacity: 1 }, { opacity: 0, duration: 0.15, immediateRender: false }, ${round(iv.end - 0.55)});`);
       camJs.push(`tl.fromTo("#cam", { x: ${round(B.cx - fx)}, y: ${round(B.cy - fy)}, scale: ${s}, clipPath: "${circ(R)}" }, { x: 0, y: 0, scale: 1, clipPath: "${circ(big)}", duration: 0.55, ease: "power3.inOut", immediateRender: false }, ${round(iv.end - 0.55)});`);
@@ -386,6 +391,18 @@ function build(slug = pos[0]) {
       if (b.type === "keyword") addSfx("pop.mp3", b.start + 0.02, 0.28);
     }
   }
+  // ── music bed ──
+  let musicTag = "";
+  if (spec.music?.file) {
+    const mf = resolve(d, spec.music.file);
+    const ext = extname(mf) || ".mp3";
+    copyFileSync(mf, join(proj, "assets", `music${ext}`));
+    const mlen = probe(mf).duration;
+    // Shorter than the video: start late so it ends with the video. Longer: trim.
+    const mStart = round(spec.music.start ?? Math.max(0, D - mlen));
+    const mDur = round(Math.min(mlen, D - mStart));
+    musicTag = `      <audio id="music" class="clip" src="assets/music${ext}" data-start="${mStart}" data-duration="${mDur}" data-media-start="${round(spec.music.mediaStart ?? 0)}" data-track-index="5" data-volume="${spec.music.volume ?? 0.13}" data-fade-in="${spec.music.fadeIn ?? 1.5}" data-fade-out="${spec.music.fadeOut ?? 2.5}"></audio>`;
+  }
   const sfxTags = sfx.map((x, i) => `      <audio id="sfx${i + 1}" class="clip" src="assets/sfx/${x.file}" data-start="${x.at}" data-duration="${x.dur}" data-track-index="${6 + (sfx.slice(0, i).some((y) => y.at + y.dur > x.at) ? 1 : 0)}" data-volume="${x.vol}"></audio>`);
 
   const ring = `left:${B.cx - B.d / 2 - 7}px;top:${B.cy - B.d / 2 - 7}px;width:${B.d + 14}px;height:${B.d + 14}px;`;
@@ -413,6 +430,7 @@ function build(slug = pos[0]) {
       </div>
       <div id="ring" data-layout-ignore></div>
 ${hosts.join("\n")}
+${musicTag}
 ${sfxTags.join("\n")}
     </div>
     <script>
@@ -427,6 +445,33 @@ ${sfxTags.join("\n")}
   writeJSON(join(d, "build.json"), { intervals: intervals.map(({ start, end, beats }) => ({ start, end, beats: beats.map((b) => b.id) })), punches, sfx, face: { fx, fy, R } });
   console.log(`built ${proj}\n  ${beats.length} beats (${intervals.length} stage intervals), ${punches.length} punch-ins, ${sfx.length} sfx, ${D}s ${W}x${H}`);
   if (!flags["no-check"]) hf(slug, ["check", "--json"], true);
+}
+
+function brandLexicon() {
+  const f = join(brandDir(), "lexicon.json");
+  if (!existsSync(f)) return [{ from: "New Drive", to: "Newdryve" }];
+  const j = readJSON(f);
+  return Array.isArray(j) ? j : j.replace ?? [];
+}
+
+// Caption text fixes: phrase replacements (merged into one timed word) and sentence capitals.
+function fixCaptionWords(words, replacements) {
+  const out = [];
+  const toks = words.map((w) => bare(w.text));
+  for (let i = 0; i < words.length; ) {
+    let hit = null;
+    for (const r of replacements) {
+      const ft = String(r.from).split(/\s+/).map(bare);
+      if (ft.every((t, k) => toks[i + k] === t)) { hit = { r, n: ft.length }; break; }
+    }
+    if (hit) {
+      const last = words[i + hit.n - 1];
+      const trail = String(last.text).match(/[^\p{L}\p{N}]+$/u)?.[0] ?? "";
+      out.push({ text: hit.r.to + trail, start: words[i].start, end: last.end });
+      i += hit.n;
+    } else out.push({ ...words[i++] });
+  }
+  return out.map((w, k) => (k === 0 || /[.?!]$/.test(out[k - 1].text) ? { ...w, text: w.text.charAt(0).toUpperCase() + w.text.slice(1) } : w));
 }
 
 // ───────────────────────────── HyperFrames passthrough ─────────────────────────────

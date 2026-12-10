@@ -113,3 +113,26 @@ setup check, so a missing piece fails deep in a run.
 
 Colours and font family names for Newdryve are constants in `lib/scenes.mjs`. To
 reuse the pipeline for another brand, these belong in `brands/<name>/brand.json`.
+
+## 17. Two caption groups on screen at once (fixed)
+
+At 99 s the outgoing group was still fading out when the next one faded in, so the two
+lines stacked on top of each other. Groups are now laid out in order: one never opens
+before the previous one has closed.
+
+## 18. Empty speaker bubble on the last frame (fixed)
+
+The take ends with the speaker reaching for the phone, so the bubble on the end card
+showed only wall. When the last stage beat runs to the end of the video, the bubble
+now closes about a second before the end.
+
+## 19. The highlight pointed at the wrong part of the screen (fixed)
+
+"Doesn't click? Switch." highlighted the live-lesson card, not "Find an instructor".
+The screen catalogue had no region for it. Added `learner-home` → `find-instructor`.
+Choose highlights from what the line says.
+
+## 20. The edit was built before anyone checked it (process)
+
+The first render pass found 17–19 only because every beat was snapshotted and looked
+at. Keep that step (`skill/SKILL.md` §4); `check` passing is not enough.

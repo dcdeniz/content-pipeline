@@ -348,12 +348,17 @@ export function captionGroups(words, L, opts = {}) {
     if (/[.?!,;:]$/.test(w.text) && cur.length >= 2) flush();
   }
   flush();
-  return groups.map((g, k) => {
+  // Sequential: a group never opens before the previous one has fully closed.
+  const out = [];
+  groups.forEach((g, k) => {
     const next = groups[k + 1];
-    const start = Math.max(0, g[0].start - 0.05);
-    const end = next ? Math.min(next[0].start - 0.03, g.at(-1).end + 0.6) : g.at(-1).end + 0.6;
-    return { words: g, start, end: Math.max(end, g.at(-1).end) };
+    const prevEnd = out.at(-1)?.end ?? 0;
+    const start = Math.max(0, prevEnd, g[0].start - 0.05);
+    let end = next ? Math.min(next[0].start - 0.05, g.at(-1).end + 0.6) : g.at(-1).end + 0.6;
+    end = Math.max(end, start + 0.2);
+    out.push({ words: g, start, end });
   });
+  return out;
 }
 
 export function captionsScene(id, L, groups, duration, emphasis = []) {
