@@ -1,0 +1,91 @@
+{
+  "name": "newdryve",
+  "source": {
+    "ref": "origin/staging",
+    "commit": "b1bc8e6bed6b607a734d4ba3bb346521394d4e0f",
+    "designCommit": "5d31bea3b1b051c13e1b45713aa270c93e880dd1",
+    "designDate": "2026-12-09T23:23:12Z",
+    "syncedAt": "2026-12-10T16:59:11.545Z"
+  },
+  "rules": "DESIGN.md at the source commit. Paper background, forest ink, mint for the one key thing, pink only as tints, hot pink only the wordmark's y. Bricolage Grotesque headings, Instrument Sans text. No serif, italic, uppercase tracked labels, gradients, shadows, glows or translucent overlays. Sentence case; headings end without a full stop.",
+  "palette": {
+    "surface": "#FBFAF6",
+    "fg1": "#0A3B2C",
+    "fg2": "#3F5F54",
+    "fg3": "#4F6A5F",
+    "placeholder": "#5B7469",
+    "errorText": "#A8193A",
+    "successText": "#14503D",
+    "line": "#E3E0D6",
+    "faint": "#C7C4BA",
+    "calfaint": "#8A9A92",
+    "grid": "#F1EFE8",
+    "pill": "#F1EFE8",
+    "card": "#FFFFFF",
+    "ink": "#0A3B2C",
+    "paper": "#FBFAF6",
+    "white": "#FFFFFF",
+    "muted": "#3F5F54",
+    "muted2": "#4F6A5F",
+    "grey": "#F1EFE8",
+    "grey2": "#ECE9E0",
+    "mint": "#A5F0BC",
+    "mintSoft": "#D2F7DE",
+    "pinkTint": "#FFC4DC",
+    "pinkSoft": "#FFE4EF",
+    "hotPink": "#E8327F",
+    "amberSoft": "#FFEBC2",
+    "amberInk": "#6B4A00",
+    "redSoft": "#FFE0E6",
+    "redInk": "#A8193A",
+    "forest2": "#14503D",
+    "primary": "#0A3B2C",
+    "onPrimary": "#FBFAF6",
+    "onPrimaryMuted": "#DDEFE4",
+    "onTint": "#0A3B2C",
+    "mapGround": "#DCEBDD",
+    "mapBlock": "#C7E2CB",
+    "toggleOff": "#C7C4BA",
+    "radioOff": "#8A9A92"
+  },
+  "fonts": {
+    "display": {
+      "family": "Bricolage Grotesque",
+      "bold": "BricolageGrotesque-Bold.ttf",
+      "heavy": "BricolageGrotesque-ExtraBold.ttf"
+    },
+    "text": {
+      "400": "InstrumentSans-Regular.ttf",
+      "500": "InstrumentSans-Medium.ttf",
+      "600": "InstrumentSans-SemiBold.ttf",
+      "700": "InstrumentSans-Bold.ttf",
+      "family": "Instrument Sans"
+    },
+    "versions": {
+      "@expo-google-fonts/bricolage-grotesque": "0.4.2",
+      "@expo-google-fonts/instrument-sans": "0.4.2"
+    }
+  },
+  "wordmark": {
+    "text": "newdryve",
+    "accent": "y"
+  },
+  "screens": [
+    "learner-home",
+    "learner-homeNew",
+    "learner-discover",
+    "learner-insDetail",
+    "learner-lessons",
+    "learner-progress",
+    "learner-onboarding",
+    "learner-finishProfile",
+    "learner-lessonTypes",
+    "learner-track",
+    "learner-bookDate",
+    "learner-checkout",
+    "instructor-iToday",
+    "instructor-iEarnings",
+    "instructor-iCalendar",
+    "instructor-cancellations"
+  ]
+}

@@ -74,10 +74,32 @@ ln -s "$PWD/skill" ~/.claude/skills/content-pipeline
 
 ## Brands
 
-`brands/<name>/` holds a brand's fonts, logo and catalogue of real product screens
-(`screens.json`: what each screen shows and named regions to highlight). Choose one
-with `CP_BRAND=<name>`. Newdryve is the default. The fonts are Instrument Sans and
-Instrument Serif, under the SIL Open Font License (see `brands/newdryve/fonts/`).
+`brands/<name>/` is generated, not hand-made. Build it from the product's own design source:
+
+```bash
+node pipeline/cli.mjs brand-sync --repo ~/path/to/Newdryve            # reads origin/staging
+node pipeline/cli.mjs brand-sync --screens learner-home,learner-discover   # change the screen set
+```
+
+`brand-sync` reads the app repo's remote ref with `git archive`, never the working tree, so a
+stale checkout can't leak an old look into a video. It writes:
+
+- `brand.json`: the source remote, ref, commit and design commit; the palette parsed from
+  `theme2.js`; font families; the wordmark.
+- `fonts/`: Bricolage Grotesque and Instrument Sans, from the exact npm packages the app pins
+  (SIL Open Font License).
+- `screens/` and `screens.json`: real app screens rendered at 3× from the design drawings
+  (`design/redesign-2026`). `screens.json` holds a description of each and named highlight
+  regions, in CSS px of the 390-wide drawing.
+- `icon.svg`.
+
+The rendered `screens/` and `local.json` (the app repo's path and remote) stay out of git:
+the app's design source may be private. On a new machine, run `brand-sync` once.
+
+`build` refuses to run when the app has design changes newer than the synced brand
+(`--allow-stale-brand` to override). Scenes follow the brand's `DESIGN.md`: flat paper, forest
+ink, mint for the one key thing, Bricolage headings, no gradients, shadows or translucency.
+Choose a brand with `CP_BRAND=<name>`; Newdryve is the default.
 
 ## Known problems
 
