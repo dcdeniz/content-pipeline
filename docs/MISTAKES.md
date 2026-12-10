@@ -97,11 +97,16 @@ ffmpeg. Ingest uses macOS `avconvert` to make an SDR 1080p copy. Other platforms
 A 1.1 GB original is copied into the job folder, then a 250 MB SDR copy is made.
 It should hard-link or reference the original.
 
-## 12. The sentence view mixes up times (open)
+## 12. The sentence view mixes up times (fixed)
 
 `words` prints each sentence with the time it *ended*, and `script` printed sentence
 starts that equal the previous sentence's end, so they read as contiguous. Both
 make it harder to place beats and cuts precisely.
+
+Fixed (#7): `words` and `script` share `lib/sentences.mjs`. Every line is printed as
+`start–end` from its own first and last word, start first; `words` puts long pauses
+(`‹1.3s›`) on their own line. A start can still equal the previous end when the ASR
+timed the two words back to back with no pause.
 
 ## 13. Single-pass loudness normalisation (open)
 

@@ -18,6 +18,7 @@ import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULTS, bare, detect, keptRanges, mapTime, mapWords, removedSet, round, splicePoints, splitGluedStutters } from "./lib/cuts.mjs";
 import { reanchorAll } from "./lib/anchor.mjs";
+import { lines, span } from "./lib/sentences.mjs";
 import { fillGaps, silences, snapToAudio } from "./lib/gapfill.mjs";
 import { C, OVERLAY_TYPES, STAGE_TYPES, captionGroups, captionsScene, layout, scenes } from "./lib/scenes.mjs";
 
@@ -158,17 +159,15 @@ function words(slug = pos[0]) {
   const { words } = readJSON(join(d, "transcript.raw.json"));
   const file = join(d, "cuts.json");
   const removed = existsSync(file) ? removedSet(words.length, readJSON(file)) : new Set();
-  let line = "";
+  // Each line: [start–end] of its own first and last word, then the indexed words.
   const out = [];
-  words.forEach((w, i) => {
-    const gap = i ? w.start - words[i - 1].end : 0;
-    if (gap > 0.6) { out.push(line); line = `  ‹${gap.toFixed(1)}s›\n`; }
-    const tok = `${i}:${w.text}`;
-    line += (removed.has(i) ? `~~${tok}~~` : tok) + " ";
-    if (/[.?!]$/.test(w.text)) { out.push(`[${words[i].end.toFixed(1)}s] ` + line.trim()); line = ""; }
-  });
-  if (line) out.push(line.trim());
-  console.log(out.filter(Boolean).join("\n"));
+  for (const l of lines(words, { breakGap: 0.6 })) {
+    if (l.gapBefore > 0.6) out.push(`  ‹${l.gapBefore.toFixed(1)}s›`);
+    const toks = [];
+    for (let i = l.from; i <= l.to; i++) toks.push(removed.has(i) ? `~~${i}:${words[i].text}~~` : `${i}:${words[i].text}`);
+    out.push(`[${span(l)}] ${toks.join(" ")}`);
+  }
+  console.log(out.join("\n"));
 }
 
 // ───────────────────────────── apply ─────────────────────────────
@@ -219,16 +218,9 @@ function apply(slug = pos[0]) {
 function script(slug = pos[0]) {
   const d = jobDir(slug);
   const { words } = readJSON(join(d, "transcript.json"));
-  let s = null;
-  const lines = [];
-  for (const w of words) {
-    if (!s) s = { start: w.start, text: [] };
-    s.text.push(w.text);
-    if (/[.?!]$/.test(w.text)) { lines.push(`${s.start.toFixed(2)}–${w.end.toFixed(2)}  ${s.text.join(" ")}`); s = null; }
-  }
-  if (s) lines.push(`${s.start.toFixed(2)}–${words.at(-1).end.toFixed(2)}  ${s.text.join(" ")}`);
+  const out = lines(words).map((l) => `${span(l)}  ${words.slice(l.from, l.to + 1).map((w) => w.text).join(" ")}`);
   console.log(`\npurpose: ${readJSON(join(d, "job.json")).purpose}\n`);
-  console.log(lines.join("\n"));
+  console.log(out.join("\n"));
 }
 
 // ───────────────────────────── build ─────────────────────────────
