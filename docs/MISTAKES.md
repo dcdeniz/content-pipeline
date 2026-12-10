@@ -147,10 +147,18 @@ Fixed (#7): `words` and `script` share `lib/sentences.mjs`. Every line is printe
 (`‹1.3s›`) on their own line. A start can still equal the previous end when the ASR
 timed the two words back to back with no pause.
 
-## 13. Single-pass loudness normalisation (open)
+## 13. Single-pass loudness normalisation (fixed)
 
 `apply` uses one-pass `loudnorm`, which misses the −16 LUFS target on short or
 dynamic takes. Two-pass (measure, then apply) is the documented method.
+
+Fixed (#8): `apply` measures the cut first (`loudnorm … print_format=json`), then
+conforms with the measured values and `linear=true` (`lib/loudness.mjs`), then measures
+the output and logs it, warning when it is more than 0.5 LU off −16 LUFS or above
+−1.5 dBTP. `edit.json` → `loudness` records target, measured input, output and mode.
+loudnorm only stays linear when the gain fits under the true-peak ceiling; peaky speech
+(including synthetic `say` speech: −20 LUFS at −1.4 dBTP) falls back to its dynamic mode
+and landed at −16.5 LUFS. A modulated test tone stayed linear and landed at −16.0.
 
 ## 14. No automated tests (fixed)
 

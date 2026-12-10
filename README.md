@@ -23,7 +23,8 @@ everything that has to be exact.
    by text.
 3. **Apply.** Frame-accurate cuts with 30 ms audio fades at every splice. Every gap is
    tightened to about 0.14 s in a sentence and 0.28 s between sentences. Conformed
-   to 1080×1920 or 1920×1080 at 30 fps, and loudness set to −16 LUFS.
+   to 1080×1920 or 1920×1080 at 30 fps, and loudness set to −16 LUFS / −1.5 dBTP in two
+   passes (measure, then apply); the measured result is logged.
 4. **Beats.** The agent reads the edited script with times and writes `beats.json`:
    stats, bar charts, lists, quotes, app screens with highlighted regions, keyword pills,
    punch-ins and an end card.

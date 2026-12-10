@@ -26,6 +26,7 @@ import { describeSource, placeSource, sourcePath } from "./lib/source.mjs";
 import { NO_TONEMAP_HELP, isHDR, parseFilters, toneMapCommand, toneMapPlan } from "./lib/tonemap.mjs";
 import { fillGaps, silences, snapToAudio, whisperModel } from "./lib/gapfill.mjs";
 import { chooseModels, compareModels, sha256File } from "./lib/models.mjs";
+import { TARGET as LOUDNESS, applyFilter as loudnormApply, describe as describeLoudness, measureFilter, onTarget, parseLoudnorm } from "./lib/loudness.mjs";
 import { measureGate } from "./lib/noise.mjs";
 import { C, OVERLAY_TYPES, STAGE_TYPES, captionGroups, captionsScene, layout, scenes } from "./lib/scenes.mjs";
 
@@ -57,6 +58,15 @@ const onPath = (bin) => spawnSync("sh", ["-c", 'command -v "$0"', bin], { stdio:
 function ffmpegFilters() {
   try { return parseFilters(run("ffmpeg", ["-hide_banner", "-filters"])); } catch { return new Set(); }
 }
+
+// Run ffmpeg and return its log (stderr); stop with the log's tail on failure.
+function ffmpegLog(args) {
+  const r = spawnSync("ffmpeg", ["-hide_banner", "-nostats", ...args], { encoding: "utf8", maxBuffer: 1 << 28 });
+  if (r.status !== 0) die(`ffmpeg failed:\n${String(r.stderr ?? r.error?.message).trim().split("\n").slice(-8).join("\n")}`);
+  return r.stderr;
+}
+// Integrated loudness, true peak and range of a file's audio (loudnorm measurement pass).
+const loudness = (file, pre = "") => parseLoudnorm(ffmpegLog(["-i", file, "-map", "0:a:0", "-af", `${pre}${measureFilter()}`, "-f", "null", "-"]));
 
 // The job's working video. A referenced original (sourceMode "reference") must still be where it was.
 function jobSource(d, job) {
@@ -259,22 +269,28 @@ function apply(slug = pos[0]) {
   const vertical = p.height > p.width;
   const W = vertical ? 1080 : 1920, H = vertical ? 1920 : 1080;
   const fps = 30;
-  console.error(`conforming to ${W}x${H}@${fps}, loudness -16 LUFS…`);
+  // Two-pass loudness: measure the cut, then apply the measured values (linear when possible).
+  const measured = loudness(cutOut, "highpass=f=70,");
+  console.error(`measured ${describeLoudness(measured)}; conforming to ${W}x${H}@${fps}, loudness ${LOUDNESS.I} LUFS / ${LOUDNESS.TP} dBTP…`);
   const edit = join(d, "edit.mp4");
-  run("ffmpeg", [
+  const conformLog = ffmpegLog([
     "-y", "-i", cutOut,
     "-vf", `scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},fps=${fps},format=yuv420p`,
-    "-af", "highpass=f=70,loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000",
+    "-af", `highpass=f=70,${loudnormApply(measured)},aresample=48000`,
     "-c:v", "libx264", "-preset", "medium", "-crf", "17", "-g", String(fps), "-keyint_min", String(fps),
     "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
     "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", edit,
   ]);
+  const mode = parseLoudnorm(conformLog).normalization_type;
   rmSync(cutOut, { force: true });
   const ep = probe(edit);
+  const result = loudness(edit);
+  console.log(`loudness: ${describeLoudness(result)} (${mode}${onTarget(result) ? "" : `; WARNING: off the ${LOUDNESS.I} LUFS / ${LOUDNESS.TP} dBTP target`})`);
   // Caption words = kept source words mapped onto the edit timeline (no second ASR pass, no drops).
   const editWords = mapWords(words, removed, ranges, ep.duration);
   writeJSON(join(d, "transcript.json"), { words: editWords });
-  writeJSON(join(d, "edit.json"), { W, H, fps, duration: round(ep.duration), ranges, splices: splicePoints(ranges) });
+  const lu = (m) => ({ I: m.input_i, TP: m.input_tp, LRA: m.input_lra });
+  writeJSON(join(d, "edit.json"), { W, H, fps, duration: round(ep.duration), ranges, splices: splicePoints(ranges), loudness: { target: LOUDNESS, measured: lu(measured), output: lu(result), mode } });
   console.log(`edit.mp4: ${ep.duration.toFixed(2)}s (from ${job.probe.duration.toFixed(1)}s), ${W}x${H}`);
   const leftovers = detect(editWords).filter((m) => m.auto);
   if (leftovers.length) console.log(`still in the edit (check): ${leftovers.map((m) => `"${m.text}"`).join(", ")}`);
