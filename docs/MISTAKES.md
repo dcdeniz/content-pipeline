@@ -106,10 +106,15 @@ which also keeps leading punctuation and blocks matches across sentence breaks.
 The installed ffmpeg has no `zscale`, so HLG/Dolby Vision cannot be tone-mapped in
 ffmpeg. Ingest uses macOS `avconvert` to make an SDR 1080p copy. Other platforms fail.
 
-## 11. Ingest copies the whole source file (open)
+## 11. Ingest copied the whole source file (fixed)
 
 A 1.1 GB original is copied into the job folder, then a 250 MB SDR copy is made.
 It should hard-link or reference the original.
+
+Fixed (#6): `lib/source.mjs` hard-links the original into the job when it is on the
+same volume, and otherwise stores its absolute path in `job.json` → `source` and reads
+it in place (`sourceMode`: `link`, `reference` or `copy`). `--copy` still makes a copy.
+A referenced original that has moved stops the run with a clear message.
 
 ## 12. The sentence view mixes up times (fixed)
 

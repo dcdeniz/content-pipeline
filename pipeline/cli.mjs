@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Newdryve video pipeline: raw talking-head take -> cut, captioned, animated edit.
 //
-//   node pipeline/cli.mjs ingest <file> --purpose "<one sentence>" [--slug name]
+//   node pipeline/cli.mjs ingest <file> --purpose "<one sentence>" [--slug name] [--copy]
 //   node pipeline/cli.mjs transcribe <slug>  re-run transcription (+ whisper gap-fill) and cuts
 //   node pipeline/cli.mjs purpose <slug> ["…"]  set the purpose; compare it with the transcript
 //   node pipeline/cli.mjs cuts <slug>        re-run stutter/filler detection (keeps manual edits)
@@ -21,6 +21,7 @@ import { DEFAULTS, bare, detect, keptRanges, mapTime, mapWords, removedSet, roun
 import { reanchorAll } from "./lib/anchor.mjs";
 import { purposeCheck } from "./lib/purpose.mjs";
 import { lines, span } from "./lib/sentences.mjs";
+import { describeSource, placeSource, sourcePath } from "./lib/source.mjs";
 import { fillGaps, silences, snapToAudio } from "./lib/gapfill.mjs";
 import { C, OVERLAY_TYPES, STAGE_TYPES, captionGroups, captionsScene, layout, scenes } from "./lib/scenes.mjs";
 
@@ -48,6 +49,12 @@ const jobDir = (slug) => {
   if (!existsSync(join(d, "job.json"))) die(`no job "${slug}" in ${JOBS}`);
   return d;
 };
+// The job's working video. A referenced original (sourceMode "reference") must still be where it was.
+function jobSource(d, job) {
+  const p = sourcePath(d, job);
+  if (!existsSync(p)) die(`source video missing: ${p}${job.sourceMode === "reference" ? " (it was referenced, not copied: put it back, or re-ingest with --copy)" : ""}`);
+  return p;
+}
 const readJSON = (p) => JSON.parse(readFileSync(p, "utf8"));
 const writeJSON = (p, v) => writeFileSync(p, JSON.stringify(v, null, 2) + "\n");
 function die(msg) { console.error(`error: ${msg}`); process.exit(1); }
@@ -97,9 +104,9 @@ function ingest() {
   const slug = flags.slug ?? `${date}-${slugify(flags.purpose)}`;
   const d = join(JOBS, slug);
   mkdirSync(d, { recursive: true });
-  const ext = extname(src).toLowerCase() || ".mp4";
-  const source = join(d, `source${ext}`);
-  copyFileSync(src, source);
+  const placed = placeSource(src, d, { copy: !!flags.copy });
+  console.error(`source: ${describeSource(placed)}`);
+  const source = sourcePath(d, placed);
   const p = probe(source);
   if (!p.hasAudio) die("the video has no audio track");
   let working = source;
@@ -109,7 +116,7 @@ function ingest() {
     console.error(`HDR source (${p.transfer}): tone-mapping to SDR…`);
     run("avconvert", ["--preset", "Preset1920x1080", "--source", source, "--output", working, "--replace"]);
   }
-  writeJSON(join(d, "job.json"), { slug, purpose: flags.purpose, original: resolve(src), source: basename(working), probe: p, created: new Date().toISOString() });
+  writeJSON(join(d, "job.json"), { slug, purpose: flags.purpose, original: resolve(src), source: working === source ? placed.source : basename(working), sourceMode: placed.mode, probe: p, created: new Date().toISOString() });
   console.log(`job: ${slug}  (${p.width}x${p.height} ${p.fps.toFixed(2)}fps ${p.duration.toFixed(1)}s)`);
   transcribeJob(slug);
 }
@@ -118,7 +125,7 @@ function transcribeJob(slug = pos[0]) {
   const d = jobDir(slug);
   const job = readJSON(join(d, "job.json"));
   console.error("transcribing…");
-  const words = transcribe(join(d, job.source), join(d, "transcript.raw.parakeet.json"));
+  const words = transcribe(jobSource(d, job), join(d, "transcript.raw.parakeet.json"));
   writeJSON(join(d, "transcript.raw.json"), { words });
   console.log(`${words.length} words`);
   cuts(slug);
@@ -209,7 +216,7 @@ function apply(slug = pos[0]) {
   const removed = removedSet(words.length, decisions);
   const ranges = keptRanges(words, removed, job.probe.duration, decisions.settings);
   const keep = ranges.map(([s, e]) => `${s}-${e}`).join(",");
-  const source = join(d, job.source);
+  const source = jobSource(d, job);
   console.error(`cutting ${ranges.length} segments…`);
   const cutOut = join(d, "cut.mov");
   run("node", [join(MU, "transcript-cut.mjs"), "--input", source, "--transcript", join(d, "transcript.raw.json"), "--keep", keep, "--out", cutOut, "--json"], { cwd: d });

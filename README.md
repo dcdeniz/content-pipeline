@@ -13,7 +13,8 @@ everything that has to be exact.
 
 ## How it works
 
-1. **Ingest.** Copies the take. iPhone HDR is tone-mapped to SDR. Transcribes
+1. **Ingest.** Hard-links the take into the job (or references it in place when it is
+   on another volume; `--copy` copies it). iPhone HDR is tone-mapped to SDR. Transcribes
    with word timestamps (Parakeet, local). Any audible stretch the transcriber
    missed is re-transcribed with Whisper. Word edges are snapped to the audio, so
    pauses are visible.
