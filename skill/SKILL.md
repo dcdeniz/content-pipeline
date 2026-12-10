@@ -17,9 +17,11 @@ The inputs are a video file, a purpose sentence, and optionally a music track.
 node pipeline/cli.mjs ingest <video> --purpose "<sentence>" [--slug <name>]
 ```
 
-- Read the transcript (`words <slug>`) and check the purpose against it. If the
-  person's sentence was an example or doesn't match what is said, write the real
-  purpose into `jobs/<slug>/job.json` and tell them.
+- Ingest prints the purpose next to the opening sentences and how many of its words
+  are said, with a WARNING when few are. Read the transcript (`words <slug>`) and check
+  the purpose against it. If the person's sentence was an example or doesn't match
+  what is said, set the real one with `node pipeline/cli.mjs purpose <slug> "<sentence>"`
+  and tell them.
 - Read every `gap-fill` and `WARNING` line. A speech region with no words means speech
   would be cut as silence: fix that before going on.
 

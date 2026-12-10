@@ -3,6 +3,7 @@
 //
 //   node pipeline/cli.mjs ingest <file> --purpose "<one sentence>" [--slug name]
 //   node pipeline/cli.mjs transcribe <slug>  re-run transcription (+ whisper gap-fill) and cuts
+//   node pipeline/cli.mjs purpose <slug> ["…"]  set the purpose; compare it with the transcript
 //   node pipeline/cli.mjs cuts <slug>        re-run stutter/filler detection (keeps manual edits)
 //   node pipeline/cli.mjs words <slug>       indexed raw transcript, for reviewing cuts
 //   node pipeline/cli.mjs apply <slug> [--allow-dropped-cuts]   cut, conform, loudness, map caption words
@@ -18,6 +19,7 @@ import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULTS, bare, detect, keptRanges, mapTime, mapWords, removedSet, round, splicePoints, splitGluedStutters } from "./lib/cuts.mjs";
 import { reanchorAll } from "./lib/anchor.mjs";
+import { purposeCheck } from "./lib/purpose.mjs";
 import { lines, span } from "./lib/sentences.mjs";
 import { fillGaps, silences, snapToAudio } from "./lib/gapfill.mjs";
 import { C, OVERLAY_TYPES, STAGE_TYPES, captionGroups, captionsScene, layout, scenes } from "./lib/scenes.mjs";
@@ -120,6 +122,29 @@ function transcribeJob(slug = pos[0]) {
   writeJSON(join(d, "transcript.raw.json"), { words });
   console.log(`${words.length} words`);
   cuts(slug);
+  purposeReport(slug);
+}
+
+// ───────────────────────────── purpose ─────────────────────────────
+// purpose <slug> ["new sentence"]: set the purpose, then compare it with what is said.
+function purpose(slug = pos[0]) {
+  const d = jobDir(slug);
+  if (pos[1] != null) {
+    const job = readJSON(join(d, "job.json"));
+    writeJSON(join(d, "job.json"), { ...job, purpose: pos.slice(1).join(" ") });
+  }
+  purposeReport(slug);
+}
+
+function purposeReport(slug) {
+  const d = jobDir(slug);
+  const job = readJSON(join(d, "job.json"));
+  const { words } = readJSON(join(d, "transcript.raw.json"));
+  const first = lines(words).slice(0, 3).map((l) => `  ${span(l)}  ${words.slice(l.from, l.to + 1).map((w) => w.text).join(" ")}`);
+  const r = purposeCheck(job.purpose, words);
+  console.log(`\npurpose: ${job.purpose}\nopening:\n${first.join("\n")}`);
+  console.log(`purpose words said: ${r.found.length}/${r.content.length}${r.found.length ? ` (${r.found.join(", ")})` : ""}${r.missing.length ? `; not said: ${r.missing.join(", ")}` : ""}`);
+  if (!r.ok) console.log(`WARNING: the purpose barely matches the transcript. Check it, then: node pipeline/cli.mjs purpose ${slug} "<what the video is really for>"`);
 }
 
 // ───────────────────────────── cuts ─────────────────────────────
@@ -468,9 +493,10 @@ function render(slug = pos[0]) {
   console.log(`rendered ${out}  ${p.width}x${p.height} ${p.duration.toFixed(2)}s`);
 }
 
-const cmds = { ingest, transcribe: transcribeJob, cuts, words, apply, script, build, render, hf: () => hf(pos[0], pos.slice(1)) };
+const cmds = { ingest, transcribe: transcribeJob, purpose, cuts, words, apply, script, build, render, hf: () => hf(pos[0], pos.slice(1)) };
 if (!cmds[cmd]) {
-  console.log(readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 12).map((l) => l.replace(/^\/\/ ?/, "")).join("\n"));
+  const src = readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1);
+  console.log(src.slice(0, src.findIndex((l) => !l.startsWith("//"))).map((l) => l.replace(/^\/\/ ?/, "")).join("\n"));
   process.exit(cmd ? 1 : 0);
 }
 cmds[cmd]();

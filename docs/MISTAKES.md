@@ -75,12 +75,17 @@ Gap-fill inserted "(door opens)" as two caption words. Annotations span several
 one-word segments, so a per-token filter missed them. Now dropped by a bracket-depth
 filter (`dropAnnotations`), unit-tested for `(door opens)`, `[MUSIC]` and `*laughs*`.
 
-## 8. The purpose sentence was assumed, not checked (open)
+## 8. The purpose sentence was assumed, not checked (fixed)
 
 The example purpose ("How much do instructors lose a year on cancellations?") was
 used for a video about nervous learners and instructor matching. The pipeline stored
-it, printed it and would have used it as the opening title. Nothing compares the
+it, printed it and would have used it as the opening title. Nothing compared the
 purpose with the transcript.
+
+Fixed (#3): after transcription, the purpose is printed next to the opening sentences
+with the share of its content words that are said (`lib/purpose.mjs`, plain keyword
+overlap with light stemming). Under half prints a WARNING. `purpose <slug> "…"` updates
+it and repeats the check. Unit-tested in `test/purpose.test.mjs`.
 
 ## 9. Brand words and misheard phrases reached the captions (fixed)
 
