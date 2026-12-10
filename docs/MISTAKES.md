@@ -250,3 +250,26 @@ and each bubble and punch-in centres on the median face position during that bea
 With pauses cut tight, words ASR had timed into the pause next to their real audio
 ("fits you.", "pick that.", "New drive") mapped to nothing and vanished from the
 captions. `mapWords` now snaps such a word to the nearest kept edge within 0.6 s.
+
+## 26. The video used the app's old UI and brand (open)
+
+Every graphic followed the pre-redesign brand: Instrument Serif headings, pink text
+accents and buttons, near-black ink, cream background, the old gradient logo, and phone
+screens from the August store screenshots. The app was redesigned on 28–29 Nov 2026.
+The redesign uses Bricolage Grotesque headings, forest ink `#0A3B2C`, mint `#A5F0BC` as
+the key accent, pink only as tints or a dot, and paper `#FBFAF6`. Serif and italic type
+are explicitly banned.
+
+Why:
+- `store/screenshots/` was used as the source of "real" screens. Those are store
+  submission images from 23 Aug 2026 and were never updated.
+- The brand was copied from a local Newdryve checkout on a feature branch from 28 Oct,
+  799 commits behind `staging`. Nobody fetched it or checked its age. The current scheme
+  is `DESIGN.md`, `src/native/v2/theme2.js` and `design/redesign-2026/screens/` on `staging`.
+
+Fix (to do):
+- Rebuild `brands/newdryve` from `origin/staging`.
+- Restyle the scenes to `DESIGN.md`.
+- Take app screens from the redesign artboards (or simulator captures).
+- Record the source commit and date in `brands/<name>/brand.json`, and have `build` warn when
+  the source has newer design changes.
