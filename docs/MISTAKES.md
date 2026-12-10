@@ -307,3 +307,10 @@ The earlier snapshots were taken before the rule existed. The rule is now scoped
 card's own children.
 
 Lesson: after any style change, snapshot every scene type again, not just the one you fixed.
+
+## 29. Render verification read loudness from the wrong stream (fixed)
+
+The first MCP `cp_render` rejected a good render: "loudness NaN LUFS". ffmpeg writes its
+`ebur128` and `silencedetect` results to stderr, but the helper read only stdout on success.
+An end-to-end run through the MCP protocol caught it before release. The helper now reads both
+streams, and an unreadable measurement is reported as one instead of as a bad value.

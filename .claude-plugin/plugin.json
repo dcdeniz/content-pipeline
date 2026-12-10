@@ -1,0 +1,26 @@
+{
+  "name": "content-pipeline",
+  "version": "0.3.0",
+  "description": "Edit raw talking-head videos into branded, captioned social clips: transcribe, cut to speech only, add graphics and real app screens, review, render. Seven fixed steps, enforced by an MCP server.",
+  "author": {
+    "name": "Deniz Dogan"
+  },
+  "homepage": "https://github.com/dcdeniz/content-pipeline",
+  "repository": "https://github.com/dcdeniz/content-pipeline",
+  "keywords": [
+    "video",
+    "editing",
+    "captions",
+    "mcp",
+    "hyperframes",
+    "talking-head"
+  ],
+  "userConfig": {
+    "data_dir": {
+      "type": "directory",
+      "title": "Data directory",
+      "description": "Where jobs (videos) and brands are kept. Default ~/.content-pipeline",
+      "required": false
+    }
+  }
+}

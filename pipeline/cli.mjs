@@ -15,7 +15,7 @@
 //   node pipeline/cli.mjs render <slug> [--quality draft|looks|delivery]
 
 import { execFileSync, spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -36,8 +36,19 @@ import { C, OVERLAY_TYPES, STAGE_TYPES, captionGroups, captionsScene, layout, sc
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, "..");
-const JOBS = process.env.CP_JOBS ?? join(ROOT, "jobs");
-const brandDir = (name) => join(ROOT, "brands", name ?? process.env.CP_BRAND ?? "newdryve");
+// User data lives outside the install (plugin updates replace the install folder):
+// CP_HOME (default ~/.content-pipeline) holds jobs/ and brands/. A brand shipped in the
+// repo's brands/<name>/ is copied there the first time it is used.
+const CP_HOME = process.env.CP_HOME ?? join(homedir(), ".content-pipeline");
+const JOBS = process.env.CP_JOBS ?? join(CP_HOME, "jobs");
+const brandName = (name) => name ?? flags.brand ?? process.env.CP_BRAND ?? "newdryve";
+const brandDir = (name) => {
+  const n = brandName(name);
+  const home = join(CP_HOME, "brands", n);
+  const shipped = join(ROOT, "brands", n);
+  if (!existsSync(home) && existsSync(shipped)) cpSync(shipped, home, { recursive: true });
+  return home;
+};
 // Tool locations: ND_SKILLS (folder holding the hyperframes and media-use skills), or each one
 // directly with CP_HYPERFRAMES (plugin-cli.mjs) and CP_MEDIA_USE (media-use scripts folder).
 const SKILLS = process.env.ND_SKILLS ?? join(homedir(), ".claude", "skills");
@@ -621,6 +632,7 @@ function checkBrandFresh() {
   const cfgFile = join(brandDir(), "brand.json");
   if (!existsSync(cfgFile)) die(`brand "${basename(brandDir())}" has no brand.json: run \`node pipeline/cli.mjs brand-sync --repo <app repo>\``);
   const b = readJSON(cfgFile);
+  if (!b.source) { console.error(`brand "${b.name}" is hand-made (no design source to compare with)`); return; }
   const localFile = join(brandDir(), "local.json");
   const repo = existsSync(localFile) ? readJSON(localFile).repo : null;
   if (!repo || !existsSync(repo)) die(`brand "${b.name}" has no local source repo (brands/${b.name}/local.json): run \`node pipeline/cli.mjs brand-sync --repo <app repo>\``);
@@ -632,6 +644,13 @@ function checkBrandFresh() {
     if (flags["allow-stale-brand"]) console.error(`WARNING: ${msg}`);
     else die(msg);
   } else console.error(`brand up to date with ${b.source.ref} design ${head.designCommit.slice(0, 8)} (${head.designDate})`);
+}
+
+function brandCheck() {
+  checkBrandFresh();
+  const b = readJSON(join(brandDir(), "brand.json"));
+  const n = existsSync(join(brandDir(), "screens")) ? readdirSync(join(brandDir(), "screens")).filter((f) => f.endsWith(".png")).length : 0;
+  console.log(`brand ${b.name}: ${b.source ? `design ${b.source.designCommit.slice(0, 8)} from ${b.source.ref} (${b.source.designDate}), synced ${b.source.syncedAt}` : "hand-made"}; ${n} screens; fonts ${b.fonts?.display?.family} + ${b.fonts?.text?.family}`);
 }
 
 function brandLexicon() {
@@ -689,7 +708,7 @@ function render(slug = pos[0]) {
   console.log(`rendered ${out}  ${p.width}x${p.height} ${p.duration.toFixed(2)}s`);
 }
 
-const cmds = { "brand-sync": brandSync, doctor, ingest, transcribe: transcribeJob, purpose, cuts, words, apply, script, build, render, hf: () => hf(pos[0], pos.slice(1)) };
+const cmds = { "brand-sync": brandSync, "brand-check": brandCheck, doctor, ingest, transcribe: transcribeJob, purpose, cuts, words, apply, script, build, render, hf: () => hf(pos[0], pos.slice(1)) };
 if (!cmds[cmd]) {
   const src = readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1);
   console.log(src.slice(0, src.findIndex((l) => !l.startsWith("//"))).map((l) => l.replace(/^\/\/ ?/, "")).join("\n"));
