@@ -45,7 +45,7 @@ The captions and the cut list also no longer agreed.
 Fix: caption words are now the kept source words mapped through the cut ranges. There is no second ASR pass.
 The mapping is `mapWords` in `lib/cuts.mjs`, unit-tested in `test/cuts.test.mjs`.
 
-## 5. Manual cuts were stored as word indexes and hit the wrong words (fixed, partly)
+## 5. Manual cuts were stored as word indexes and hit the wrong words (fixed)
 
 Manual cuts were `{from, to}` word indexes. When the transcript was regenerated with
 a different gap-fill model, the indexes shifted and the cuts removed the wrong
@@ -53,9 +53,15 @@ words ("Our philosophy is ~~that nervous~~ is normal", "around you ~~in your wor
 Done. Do~~ you need"). It shipped a broken edit with no warning.
 
 Fix: manual cuts are anchored by `text` + `at` (time) and re-found after every
-transcription. A cut that no longer matches is dropped with a warning. Still open:
-"Everyone's up." became just "Everyone's" with the new model, so the anchor failed
-and the false start stayed in (issue: fuzzy anchoring).
+transcription. "Everyone's up." then became just "Everyone's" with the new model, so
+the exact anchor failed and the false start stayed in with only a warning.
+
+Fixed (#1): `lib/anchor.mjs` matches on normalised tokens with a token edit distance
+(one word more or less at either end, respellings), preferring the match closest to
+`at`. A fuzzy match is logged with the matched text next to the stored text and saved
+as `matchedText`. A cut with no match moves to `cuts.json` → `dropped`, and `apply`
+stops with a non-zero exit until it is fixed or `--allow-dropped-cuts` is passed.
+Unit-tested in `test/anchor.test.mjs`.
 
 ## 6. Transcription is not reproducible (open)
 

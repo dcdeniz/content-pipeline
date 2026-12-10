@@ -5,7 +5,7 @@
 //   node pipeline/cli.mjs transcribe <slug>  re-run transcription (+ whisper gap-fill) and cuts
 //   node pipeline/cli.mjs cuts <slug>        re-run stutter/filler detection (keeps manual edits)
 //   node pipeline/cli.mjs words <slug>       indexed raw transcript, for reviewing cuts
-//   node pipeline/cli.mjs apply <slug>       cut, conform, loudness, re-transcribe
+//   node pipeline/cli.mjs apply <slug> [--allow-dropped-cuts]   cut, conform, loudness, map caption words
 //   node pipeline/cli.mjs script <slug>      edited transcript by sentence with times, for beats
 //   node pipeline/cli.mjs build <slug>       beats.json -> HyperFrames project, then check
 //   node pipeline/cli.mjs hf <slug> <hyperframes args...>   run any HyperFrames command in the project
@@ -17,6 +17,7 @@ import { homedir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULTS, bare, detect, keptRanges, mapTime, mapWords, removedSet, round, splicePoints, splitGluedStutters } from "./lib/cuts.mjs";
+import { reanchorAll } from "./lib/anchor.mjs";
 import { fillGaps, silences, snapToAudio } from "./lib/gapfill.mjs";
 import { C, OVERLAY_TYPES, STAGE_TYPES, captionGroups, captionsScene, layout, scenes } from "./lib/scenes.mjs";
 
@@ -128,18 +129,17 @@ function cuts(slug = pos[0]) {
   const prev = existsSync(file) ? readJSON(file) : {};
   const auto = detect(words);
   // Manual cuts are anchored by their text (+ time): re-transcription can shift indices.
-  const manual = [];
-  for (const m of prev.manual ?? []) {
-    const fixed = reanchor(words, m);
-    if (fixed) manual.push(fixed);
-    else console.log(`  WARNING: manual cut "${m.text ?? `${m.from}-${m.to}`}" no longer matches the transcript; dropped`);
-  }
+  // Previously dropped cuts are tried again; they may match a newer transcript.
+  const { manual, dropped, fuzzy } = reanchorAll(words, [...(prev.manual ?? []), ...(prev.dropped ?? [])]);
+  for (const f of fuzzy) console.log(`  fuzzy match: manual cut "${f.text}" matched "${f.matchedText}" at ${f.at.toFixed(2)}s`);
+  for (const m of dropped) console.log(`  WARNING: manual cut "${m.text ?? `${m.from}-${m.to}`}" no longer matches the transcript; moved to "dropped" (apply will stop)`);
   const decisions = {
     settings: { ...DEFAULTS, ...(prev.settings ?? {}) },
     auto,
     manual,
+    dropped,
     restore: prev.restore ?? [],
-    _help: "auto: detected spans (auto:false = suggestion, set enabled:true to cut). manual: [{from,to,reason}] word-index spans to cut (restarts, flubbed takes). restore: word indices to keep.",
+    _help: "auto: detected spans (auto:false = suggestion, set enabled:true to cut). manual: [{text,at,reason}] cuts anchored by their words and start time (restarts, flubbed takes); from/to are refreshed on every run and matchedText is set when the match was fuzzy. dropped: manual cuts that no longer match the transcript; apply stops until they are fixed or removed (or --allow-dropped-cuts). restore: word indices to keep.",
   };
   writeJSON(file, decisions);
   const removed = removedSet(words.length, decisions);
@@ -150,25 +150,6 @@ function cuts(slug = pos[0]) {
   for (const m of auto) console.log(`  ${m.auto ? "CUT " : "ASK?"} [${m.from}${m.to !== m.from ? `-${m.to}` : ""}] ${m.reason.padEnd(16)} "${m.text}"`);
   console.log(`\nsource ${dur.toFixed(1)}s -> edit ~${kept.toFixed(1)}s (${ranges.length} segments)`);
   console.log(`review: node pipeline/cli.mjs words ${slug}`);
-}
-
-function reanchor(words, m) {
-  const toks = String(m.text ?? "").split(/\s+/).map(bare).filter(Boolean);
-  if (!toks.length) {
-    // Index-only entry: stamp it with its current text so later re-runs can find it.
-    if (m.from < 0 || m.to >= words.length) return null;
-    return { ...m, text: words.slice(m.from, m.to + 1).map((w) => w.text).join(" "), at: words[m.from].start };
-  }
-  const b = words.map((w) => bare(w.text));
-  let best = null;
-  for (let i = 0; i + toks.length <= b.length; i++) {
-    if (toks.every((t, k) => b[i + k] === t)) {
-      const dist = Math.abs(words[i].start - (m.at ?? words[i].start));
-      if (!best || dist < best.dist) best = { i, dist };
-    }
-  }
-  if (!best || best.dist > 3) return null;
-  return { ...m, from: best.i, to: best.i + toks.length - 1, at: words[best.i].start };
 }
 
 // ───────────────────────────── words ─────────────────────────────
@@ -196,6 +177,11 @@ function apply(slug = pos[0]) {
   const job = readJSON(join(d, "job.json"));
   const { words } = readJSON(join(d, "transcript.raw.json"));
   const decisions = readJSON(join(d, "cuts.json"));
+  if (decisions.dropped?.length) {
+    const list = decisions.dropped.map((m) => `"${m.text ?? `${m.from}-${m.to}`}"${m.at != null ? ` at ${m.at}s` : ""}`).join(", ");
+    if (!flags["allow-dropped-cuts"]) die(`${decisions.dropped.length} manual cut(s) no longer match the transcript: ${list}.\n  Fix their text in cuts.json -> dropped (then run cuts ${slug}), delete them, or pass --allow-dropped-cuts to edit without them.`);
+    console.error(`WARNING: editing without ${decisions.dropped.length} dropped manual cut(s): ${list}`);
+  }
   const removed = removedSet(words.length, decisions);
   const ranges = keptRanges(words, removed, job.probe.duration, decisions.settings);
   const keep = ranges.map(([s, e]) => `${s}-${e}`).join(",");

@@ -38,7 +38,10 @@ in `jobs/<slug>/cuts.json` → `manual`:
 - **False starts** the detector missed ("Everyone's up. Everyone's unique.").
 
 Write each as `{ "text": "<exact words as printed>", "at": <start seconds>, "reason": "…" }`.
-They are re-found by text after any re-transcription. Never use bare indexes. Set an `auto`
+They are re-found by text after any re-transcription, tolerating a word more or less
+at either end (a fuzzy match is logged as `fuzzy match: … matched …`; check it). A cut that
+no longer matches moves to `dropped` and `apply` stops until you fix its text or remove it
+(`--allow-dropped-cuts` edits without it). Never use bare indexes. Set an `auto`
 entry's `enabled: false` to keep something the detector flagged. `settings` sets the
 pauses left behind (`gapWithin` 0.14 s, `gapSentence` 0.28 s); raise them for a calmer pace.
 
