@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Newdryve video pipeline: raw talking-head take -> cut, captioned, animated edit.
 //
+//   node pipeline/cli.mjs doctor              check ffmpeg, ASR, HyperFrames and media-use; print install lines
 //   node pipeline/cli.mjs ingest <file> --purpose "<one sentence>" [--slug name] [--copy]
 //   node pipeline/cli.mjs transcribe <slug> [--model id] [--whisper-model path] [--gate dB]
 //                                            re-run transcription (+ whisper gap-fill) and cuts, with the job's recorded models
@@ -23,7 +24,8 @@ import { reanchorAll } from "./lib/anchor.mjs";
 import { purposeCheck } from "./lib/purpose.mjs";
 import { lines, span } from "./lib/sentences.mjs";
 import { describeSource, placeSource, sourcePath } from "./lib/source.mjs";
-import { NO_TONEMAP_HELP, isHDR, parseFilters, toneMapCommand, toneMapPlan } from "./lib/tonemap.mjs";
+import { NO_TONEMAP_HELP, isHDR, toneMapCommand, toneMapPlan } from "./lib/tonemap.mjs";
+import { evaluate, failing, format as formatDoctor, systemProbe } from "./lib/doctor.mjs";
 import { fillGaps, silences, snapToAudio, whisperModel } from "./lib/gapfill.mjs";
 import { chooseModels, compareModels, sha256File } from "./lib/models.mjs";
 import { TARGET as LOUDNESS, applyFilter as loudnormApply, describe as describeLoudness, measureFilter, onTarget, parseLoudnorm } from "./lib/loudness.mjs";
@@ -34,10 +36,12 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, "..");
 const JOBS = process.env.CP_JOBS ?? join(ROOT, "jobs");
 const brandDir = (name) => join(ROOT, "brands", name ?? process.env.CP_BRAND ?? "newdryve");
+// Tool locations: ND_SKILLS (folder holding the hyperframes and media-use skills), or each one
+// directly with CP_HYPERFRAMES (plugin-cli.mjs) and CP_MEDIA_USE (media-use scripts folder).
 const SKILLS = process.env.ND_SKILLS ?? join(homedir(), ".claude", "skills");
-const HF = join(SKILLS, "hyperframes", "scripts", "plugin-cli.mjs");
-const MU = join(SKILLS, "media-use", "scripts");
-const SFX = join(SKILLS, "media-use", "audio", "assets", "sfx");
+const HF = process.env.CP_HYPERFRAMES ?? join(SKILLS, "hyperframes", "scripts", "plugin-cli.mjs");
+const MU = process.env.CP_MEDIA_USE ?? join(SKILLS, "media-use", "scripts");
+const SFX = join(MU, "..", "audio", "assets", "sfx");
 
 const [cmd, ...rest] = process.argv.slice(2);
 const flags = {};
@@ -54,10 +58,7 @@ const jobDir = (slug) => {
   if (!existsSync(join(d, "job.json"))) die(`no job "${slug}" in ${JOBS}`);
   return d;
 };
-const onPath = (bin) => spawnSync("sh", ["-c", 'command -v "$0"', bin], { stdio: "ignore" }).status === 0;
-function ffmpegFilters() {
-  try { return parseFilters(run("ffmpeg", ["-hide_banner", "-filters"])); } catch { return new Set(); }
-}
+const sys = systemProbe();
 
 // Run ffmpeg and return its log (stderr); stop with the log's tail on failure.
 function ffmpegLog(args) {
@@ -130,11 +131,27 @@ function slugify(s) {
   return String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "video";
 }
 
+// ───────────────────────────── doctor ─────────────────────────────
+const setupChecks = () => evaluate(sys, { platform: process.platform, nodeVersion: process.version, home: homedir(), env: process.env, whisperModel: whisperModel(), mediaUse: MU, sfx: SFX, hyperframes: HF });
+
+function doctor() {
+  const results = setupChecks();
+  console.log(formatDoctor(results));
+  const bad = failing(results, ["ingest"]);
+  console.log(bad.length ? `\n${bad.length} missing: ingest will not run.` : `\nready${results.some((r) => !r.ok) ? " (see warnings)" : ""}.`);
+  process.exit(bad.length ? 1 : 0);
+}
+
 // ───────────────────────────── ingest ─────────────────────────────
 function ingest() {
   const src = pos[0];
   if (!src || !existsSync(src)) die("ingest needs an existing video file");
   if (!flags.purpose) die('ingest needs --purpose "<what the video is for>"');
+  // Setup check first, so a missing tool fails here rather than deep in the run.
+  const checks = setupChecks();
+  const bad = failing(checks, ["ingest"]);
+  if (bad.length) die(`setup incomplete:\n${formatDoctor(bad)}\n(full report: node pipeline/cli.mjs doctor)`);
+  for (const r of checks.filter((x) => !x.ok)) console.error(`setup warning: ${r.id}: ${r.detail}${r.install ? ` (install: ${r.install})` : ""}`);
   const date = new Date().toISOString().slice(0, 10);
   const slug = flags.slug ?? `${date}-${slugify(flags.purpose)}`;
   const d = join(JOBS, slug);
@@ -149,7 +166,7 @@ function ingest() {
     // iPhone HDR (HLG / Dolby Vision) or PQ: tone-map to SDR. ffmpeg zscale or libplacebo when
     // this ffmpeg has them, else AVFoundation's avconvert on macOS.
     working = join(d, "source.sdr.mov");
-    const plan = toneMapPlan({ filters: ffmpegFilters(), avconvert: onPath("avconvert") });
+    const plan = toneMapPlan({ filters: sys.filters(), avconvert: sys.onPath("avconvert") });
     if (!plan.length) die(`HDR source (${p.transfer}). ${NO_TONEMAP_HELP}`);
     for (const step of plan) {
       console.error(`HDR source (${p.transfer}): tone-mapping to SDR with ${step.method}…`);
@@ -551,7 +568,7 @@ function render(slug = pos[0]) {
   console.log(`rendered ${out}  ${p.width}x${p.height} ${p.duration.toFixed(2)}s`);
 }
 
-const cmds = { ingest, transcribe: transcribeJob, purpose, cuts, words, apply, script, build, render, hf: () => hf(pos[0], pos.slice(1)) };
+const cmds = { doctor, ingest, transcribe: transcribeJob, purpose, cuts, words, apply, script, build, render, hf: () => hf(pos[0], pos.slice(1)) };
 if (!cmds[cmd]) {
   const src = readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1);
   console.log(src.slice(0, src.findIndex((l) => !l.startsWith("//"))).map((l) => l.replace(/^\/\/ ?/, "")).join("\n"));

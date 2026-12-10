@@ -14,6 +14,7 @@ The inputs are a video file, a purpose sentence, and optionally a music track.
 ## 1. Ingest
 
 ```bash
+node pipeline/cli.mjs doctor      # once per machine: every FAIL line has its install command
 node pipeline/cli.mjs ingest <video> --purpose "<sentence>" [--slug <name>]
 ```
 

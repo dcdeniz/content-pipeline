@@ -62,7 +62,7 @@ export function fillGaps(file, words, { minLen = 0.45, noise = -38, model = whis
       const a = Math.max(0, a0 - 0.25), b = b0 + 0.25;
       const wav = join(tmp, "seg.wav");
       execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-ss", String(a), "-to", String(b), "-i", file, "-map", "0:a:0", "-ar", "16000", "-ac", "1", wav]);
-      execFileSync("whisper-cli", ["-m", model, "-f", wav, "-ml", "1", "-sow", "-oj", "-of", join(tmp, "seg"), "-np"], { stdio: "ignore" });
+      execFileSync(process.env.CP_WHISPER_CLI ?? "whisper-cli", ["-m", model, "-f", wav, "-ml", "1", "-sow", "-oj", "-of", join(tmp, "seg"), "-np"], { stdio: "ignore" });
       const j = JSON.parse(readFileSync(join(tmp, "seg.json"), "utf8"));
       const ws = whisperWords(j, a, [a0, b0], words);
       if (ws.length) {

@@ -38,6 +38,7 @@ everything that has to be exact.
 ## Use
 
 ```bash
+node pipeline/cli.mjs doctor            # check the tools below; prints install lines
 node pipeline/cli.mjs ingest take.mov --purpose "Nervous about driving? Here's why that's fine."
 node pipeline/cli.mjs words <slug>      # review cuts; edit jobs/<slug>/cuts.json
 node pipeline/cli.mjs apply <slug>
@@ -63,6 +64,13 @@ ln -s "$PWD/skill" ~/.claude/skills/content-pipeline
 - whisper.cpp (`brew install whisper-cpp`) and a model at `~/.cache/nd-video/ggml-small.en.bin`
   (or set `ND_WHISPER_MODEL`).
 - The HyperFrames and media-use agent skills in `~/.claude/skills` (`npx hyperframes skills update`).
+- Other locations: `ND_SKILLS` (folder holding both skills), `CP_HYPERFRAMES` (path to
+  HyperFrames' `plugin-cli.mjs`), `CP_MEDIA_USE` (media-use `scripts` folder),
+  `CP_WHISPER_CLI` (whisper-cli binary). `doctor` shows what was found.
+
+## Tests
+
+`npm test` runs the unit tests (`node --test`, no dependencies, no models or media).
 
 ## Brands
 

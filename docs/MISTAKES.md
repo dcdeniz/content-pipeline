@@ -169,11 +169,19 @@ Fix: `npm test` runs `node --test test/` (no dependencies), and the GitHub Actio
 workflow `.github/workflows/test.yml` runs it on every push and pull request. The
 tests are pure: no models or media needed.
 
-## 15. Hard-wired machine paths (open)
+## 15. Hard-wired machine paths (fixed)
 
 The CLI assumes HyperFrames and media-use skills in `~/.claude/skills`, and the first
-Whisper fallback pointed at a model inside an unrelated local folder (removed). There is no
-setup check, so a missing piece fails deep in a run.
+Whisper fallback pointed at a model inside an unrelated local folder (removed). There was no
+setup check, so a missing piece failed deep in a run.
+
+Fixed (#10): `node pipeline/cli.mjs doctor` checks Node, ffmpeg/ffprobe, HDR tone-mapping
+(zscale, libplacebo or avconvert), parakeet-mlx, whisper-cli and its model, the media-use
+scripts and sound effects, and the HyperFrames launcher, and prints an install line for
+each missing one (`lib/doctor.mjs`, unit-tested with a fake probe). `ingest` runs the same
+checks first and stops if anything it needs is missing; build-only, HDR-only and optional
+tools are warnings. Paths are configurable: `ND_SKILLS`, `CP_HYPERFRAMES`, `CP_MEDIA_USE`,
+`CP_WHISPER_CLI`, `ND_WHISPER_MODEL`.
 
 ## 16. Brand is hard-coded in the scene templates (open)
 
