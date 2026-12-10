@@ -14,12 +14,18 @@ The inputs are a video file, a purpose sentence, and optionally a music track.
 ## 1. Ingest
 
 ```bash
+node pipeline/cli.mjs doctor      # once per machine: every FAIL line has its install command
 node pipeline/cli.mjs ingest <video> --purpose "<sentence>" [--slug <name>]
 ```
 
-- Read the transcript (`words <slug>`) and check the purpose against it. If the
-  person's sentence was an example or doesn't match what is said, write the real
-  purpose into `jobs/<slug>/job.json` and tell them.
+- Ingest prints the purpose next to the opening sentences and how many of its words
+  are said, with a WARNING when few are. Read the transcript (`words <slug>`) and check
+  the purpose against it. If the person's sentence was an example or doesn't match
+  what is said, set the real one with `node pipeline/cli.mjs purpose <slug> "<sentence>"`
+  and tell them.
+- Ingest prints the measured noise floor and the silence gate it chose. If pauses are not
+  found (long `‹…›` gaps missing in `words`) or quiet words are clipped, re-run
+  `transcribe <slug> --gate <dB>` with a higher or lower gate.
 - Read every `gap-fill` and `WARNING` line. A speech region with no words means speech
   would be cut as silence: fix that before going on.
 
@@ -38,7 +44,10 @@ in `jobs/<slug>/cuts.json` → `manual`:
 - **False starts** the detector missed ("Everyone's up. Everyone's unique.").
 
 Write each as `{ "text": "<exact words as printed>", "at": <start seconds>, "reason": "…" }`.
-They are re-found by text after any re-transcription. Never use bare indexes. Set an `auto`
+They are re-found by text after any re-transcription, tolerating a word more or less
+at either end (a fuzzy match is logged as `fuzzy match: … matched …`; check it). A cut that
+no longer matches moves to `dropped` and `apply` stops until you fix its text or remove it
+(`--allow-dropped-cuts` edits without it). Never use bare indexes. Set an `auto`
 entry's `enabled: false` to keep something the detector flagged. `settings` sets the
 pauses left behind (`gapWithin` 0.14 s, `gapSentence` 0.28 s); raise them for a calmer pace.
 

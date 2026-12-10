@@ -13,7 +13,8 @@ everything that has to be exact.
 
 ## How it works
 
-1. **Ingest.** Copies the take. iPhone HDR is tone-mapped to SDR. Transcribes
+1. **Ingest.** Hard-links the take into the job (or references it in place when it is
+   on another volume; `--copy` copies it). iPhone HDR is tone-mapped to SDR. Transcribes
    with word timestamps (Parakeet, local). Any audible stretch the transcriber
    missed is re-transcribed with Whisper. Word edges are snapped to the audio, so
    pauses are visible.
@@ -22,7 +23,8 @@ everything that has to be exact.
    by text.
 3. **Apply.** Frame-accurate cuts with 30 ms audio fades at every splice. Every gap is
    tightened to about 0.14 s in a sentence and 0.28 s between sentences. Conformed
-   to 1080×1920 or 1920×1080 at 30 fps, and loudness set to −16 LUFS.
+   to 1080×1920 or 1920×1080 at 30 fps, and loudness set to −16 LUFS / −1.5 dBTP in two
+   passes (measure, then apply); the measured result is logged.
 4. **Beats.** The agent reads the edited script with times and writes `beats.json`:
    stats, bar charts, lists, quotes, app screens with highlighted regions, keyword pills,
    punch-ins and an end card.
@@ -36,6 +38,7 @@ everything that has to be exact.
 ## Use
 
 ```bash
+node pipeline/cli.mjs doctor            # check the tools below; prints install lines
 node pipeline/cli.mjs ingest take.mov --purpose "Nervous about driving? Here's why that's fine."
 node pipeline/cli.mjs words <slug>      # review cuts; edit jobs/<slug>/cuts.json
 node pipeline/cli.mjs apply <slug>
@@ -54,11 +57,20 @@ ln -s "$PWD/skill" ~/.claude/skills/content-pipeline
 
 ## Requirements
 
-- macOS on Apple Silicon (for Parakeet MLX and `avconvert`), Node 20+, ffmpeg.
+- macOS on Apple Silicon (for Parakeet MLX), Node 20+, ffmpeg.
+- HDR (HLG/PQ) footage is tone-mapped with ffmpeg `zscale` or `libplacebo` when your
+  ffmpeg has them, otherwise with macOS `avconvert`.
 - Parakeet: `uv venv --python 3.12 ~/.venvs/parakeet && VIRTUAL_ENV=~/.venvs/parakeet uv pip install parakeet-mlx`
 - whisper.cpp (`brew install whisper-cpp`) and a model at `~/.cache/nd-video/ggml-small.en.bin`
   (or set `ND_WHISPER_MODEL`).
 - The HyperFrames and media-use agent skills in `~/.claude/skills` (`npx hyperframes skills update`).
+- Other locations: `ND_SKILLS` (folder holding both skills), `CP_HYPERFRAMES` (path to
+  HyperFrames' `plugin-cli.mjs`), `CP_MEDIA_USE` (media-use `scripts` folder),
+  `CP_WHISPER_CLI` (whisper-cli binary). `doctor` shows what was found.
+
+## Tests
+
+`npm test` runs the unit tests (`node --test`, no dependencies, no models or media).
 
 ## Brands
 

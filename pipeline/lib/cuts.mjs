@@ -149,4 +149,24 @@ export function splicePoints(ranges) {
   return pts;
 }
 
+// Caption words for the edit: the kept source words mapped through the kept ranges onto the
+// edited timeline. A word is placed in the range holding its midpoint (else any range it
+// overlaps) and clipped to that range. Words that fall wholly inside a cut are dropped.
+export function mapWords(words, removed, ranges, duration = Infinity) {
+  const out = [];
+  let acc = 0;
+  const offsets = ranges.map(([s0, e0]) => { const o = acc; acc += e0 - s0; return o; });
+  words.forEach((w, i) => {
+    if (removed.has(i)) return;
+    const mid = (w.start + w.end) / 2;
+    let k = ranges.findIndex(([s0, e0]) => mid >= s0 && mid <= e0);
+    if (k < 0) k = ranges.findIndex(([s0, e0]) => w.end > s0 && w.start < e0);
+    if (k < 0) return;
+    const [s0, e0] = ranges[k];
+    const st = Math.max(w.start, s0), en = Math.min(w.end, e0);
+    out.push({ text: w.text, start: round(offsets[k] + st - s0), end: round(Math.min(duration, offsets[k] + en - s0)) });
+  });
+  return out;
+}
+
 export const round = (x) => Math.round(x * 1000) / 1000;

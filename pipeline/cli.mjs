@@ -1,11 +1,14 @@
 #!/usr/bin/env node
 // Newdryve video pipeline: raw talking-head take -> cut, captioned, animated edit.
 //
-//   node pipeline/cli.mjs ingest <file> --purpose "<one sentence>" [--slug name]
-//   node pipeline/cli.mjs transcribe <slug>  re-run transcription (+ whisper gap-fill) and cuts
+//   node pipeline/cli.mjs doctor              check ffmpeg, ASR, HyperFrames and media-use; print install lines
+//   node pipeline/cli.mjs ingest <file> --purpose "<one sentence>" [--slug name] [--copy]
+//   node pipeline/cli.mjs transcribe <slug> [--model id] [--whisper-model path] [--gate dB]
+//                                            re-run transcription (+ whisper gap-fill) and cuts, with the job's recorded models
+//   node pipeline/cli.mjs purpose <slug> ["…"]  set the purpose; compare it with the transcript
 //   node pipeline/cli.mjs cuts <slug>        re-run stutter/filler detection (keeps manual edits)
 //   node pipeline/cli.mjs words <slug>       indexed raw transcript, for reviewing cuts
-//   node pipeline/cli.mjs apply <slug>       cut, conform, loudness, re-transcribe
+//   node pipeline/cli.mjs apply <slug> [--allow-dropped-cuts]   cut, conform, loudness, map caption words
 //   node pipeline/cli.mjs script <slug>      edited transcript by sentence with times, for beats
 //   node pipeline/cli.mjs build <slug>       beats.json -> HyperFrames project, then check
 //   node pipeline/cli.mjs hf <slug> <hyperframes args...>   run any HyperFrames command in the project
@@ -16,18 +19,29 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync,
 import { homedir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DEFAULTS, bare, detect, keptRanges, mapTime, removedSet, round, splicePoints, splitGluedStutters } from "./lib/cuts.mjs";
-import { fillGaps, silences, snapToAudio } from "./lib/gapfill.mjs";
+import { DEFAULTS, bare, detect, keptRanges, mapTime, mapWords, removedSet, round, splicePoints, splitGluedStutters } from "./lib/cuts.mjs";
+import { reanchorAll } from "./lib/anchor.mjs";
+import { purposeCheck } from "./lib/purpose.mjs";
+import { lines, span } from "./lib/sentences.mjs";
+import { describeSource, placeSource, sourcePath } from "./lib/source.mjs";
+import { NO_TONEMAP_HELP, isHDR, toneMapCommand, toneMapPlan } from "./lib/tonemap.mjs";
+import { evaluate, failing, format as formatDoctor, systemProbe } from "./lib/doctor.mjs";
+import { fillGaps, silences, snapToAudio, whisperModel } from "./lib/gapfill.mjs";
+import { chooseModels, compareModels, sha256File } from "./lib/models.mjs";
+import { TARGET as LOUDNESS, applyFilter as loudnormApply, describe as describeLoudness, measureFilter, onTarget, parseLoudnorm } from "./lib/loudness.mjs";
+import { measureGate } from "./lib/noise.mjs";
 import { C, OVERLAY_TYPES, STAGE_TYPES, captionGroups, captionsScene, layout, scenes } from "./lib/scenes.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, "..");
 const JOBS = process.env.CP_JOBS ?? join(ROOT, "jobs");
 const brandDir = (name) => join(ROOT, "brands", name ?? process.env.CP_BRAND ?? "newdryve");
+// Tool locations: ND_SKILLS (folder holding the hyperframes and media-use skills), or each one
+// directly with CP_HYPERFRAMES (plugin-cli.mjs) and CP_MEDIA_USE (media-use scripts folder).
 const SKILLS = process.env.ND_SKILLS ?? join(homedir(), ".claude", "skills");
-const HF = join(SKILLS, "hyperframes", "scripts", "plugin-cli.mjs");
-const MU = join(SKILLS, "media-use", "scripts");
-const SFX = join(SKILLS, "media-use", "audio", "assets", "sfx");
+const HF = process.env.CP_HYPERFRAMES ?? join(SKILLS, "hyperframes", "scripts", "plugin-cli.mjs");
+const MU = process.env.CP_MEDIA_USE ?? join(SKILLS, "media-use", "scripts");
+const SFX = join(MU, "..", "audio", "assets", "sfx");
 
 const [cmd, ...rest] = process.argv.slice(2);
 const flags = {};
@@ -44,6 +58,23 @@ const jobDir = (slug) => {
   if (!existsSync(join(d, "job.json"))) die(`no job "${slug}" in ${JOBS}`);
   return d;
 };
+const sys = systemProbe();
+
+// Run ffmpeg and return its log (stderr); stop with the log's tail on failure.
+function ffmpegLog(args) {
+  const r = spawnSync("ffmpeg", ["-hide_banner", "-nostats", ...args], { encoding: "utf8", maxBuffer: 1 << 28 });
+  if (r.status !== 0) die(`ffmpeg failed:\n${String(r.stderr ?? r.error?.message).trim().split("\n").slice(-8).join("\n")}`);
+  return r.stderr;
+}
+// Integrated loudness, true peak and range of a file's audio (loudnorm measurement pass).
+const loudness = (file, pre = "") => parseLoudnorm(ffmpegLog(["-i", file, "-map", "0:a:0", "-af", `${pre}${measureFilter()}`, "-f", "null", "-"]));
+
+// The job's working video. A referenced original (sourceMode "reference") must still be where it was.
+function jobSource(d, job) {
+  const p = sourcePath(d, job);
+  if (!existsSync(p)) die(`source video missing: ${p}${job.sourceMode === "reference" ? " (it was referenced, not copied: put it back, or re-ingest with --copy)" : ""}`);
+  return p;
+}
 const readJSON = (p) => JSON.parse(readFileSync(p, "utf8"));
 const writeJSON = (p, v) => writeFileSync(p, JSON.stringify(v, null, 2) + "\n");
 function die(msg) { console.error(`error: ${msg}`); process.exit(1); }
@@ -68,20 +99,47 @@ function probe(file) {
   };
 }
 
-function transcribe(input, out) {
-  run("node", [join(MU, "transcribe.mjs"), "--input", input, "--out", out, "--engine", "auto"], { stdio: ["ignore", "pipe", "inherit"] });
+const flagStr = (k) => (typeof flags[k] === "string" ? flags[k] : undefined);
+
+// recorded: the job's asr block from an earlier run (models are reused unless a flag overrides).
+function transcribe(input, out, recorded) {
+  const pick = chooseModels({ recorded, model: flagStr("model"), whisperModel: flagStr("whisper-model"), discoveredWhisper: whisperModel() });
+  const whisper = { path: pick.whisperPath, sha256: sha256File(pick.whisperPath) };
+  const pre = compareModels(recorded, { parakeetModel: pick.parakeetModel, whisperModel: whisper });
+  if (pre.errors.length) die(`${pre.errors.join("; ")}.\n  Restore it, or pass --whisper-model <path> to re-transcribe with another model (words, and so cuts, may change).`);
+  console.error(`  models: parakeet ${pick.parakeetModel} (${pick.source.parakeet}), whisper ${whisper.path ?? "none"} (${pick.source.whisper})`);
+  // Silence gate for gap-fill and snapping: measured from the recording unless --gate is given.
+  const gate = flags.gate != null && flags.gate !== true ? { gate: Number(flags.gate), forced: true } : measureGate(input);
+  if (!Number.isFinite(gate.gate)) die(`--gate needs a number in dB, e.g. --gate -40`);
+  console.error(gate.forced ? `  silence gate ${gate.gate} dB (--gate)` : gate.fallback ? `  silence gate ${gate.gate} dB (default; could not measure: ${gate.fallback})` : `  noise floor ${gate.noiseFloor} dB, speech ${gate.speechLevel} dB -> silence gate ${gate.gate} dB`);
+  const res = run("node", [join(MU, "transcribe.mjs"), "--input", input, "--out", out, "--engine", "auto", "--model", pick.parakeetModel, "--json"], { stdio: ["ignore", "pipe", "inherit"] });
+  let engine = null;
+  try { engine = JSON.parse(res.trim().split("\n").at(-1)).engine ?? null; } catch { /* older transcribe.mjs: engine unknown */ }
+  const asr = { engine, parakeetModel: pick.parakeetModel, whisperModel: whisper };
+  for (const w of compareModels(recorded, asr).warnings) console.error(`  WARNING: ${w}`);
   const t = readJSON(out);
   const words = splitGluedStutters(t.words ?? t);
-  const { words: all, filled, missing } = fillGaps(input, words, { log: (m) => console.error(m) });
+  const { words: all, filled, missing } = fillGaps(input, words, { model: whisper.path, noise: gate.gate, log: (m) => console.error(m) });
   for (const f of filled) console.error(`  gap-fill (whisper) ${f.start.toFixed(1)}s: "${f.text}"`);
   if (missing?.length) console.error(`  WARNING: ${missing.length} speech regions have no words: ${missing.map(([a, b]) => `${a.toFixed(1)}-${b.toFixed(1)}`).join(", ")}`);
-  const snapped = snapToAudio(all, silences(input));
+  const snapped = snapToAudio(all, silences(input, { noise: gate.gate }));
   console.error(`  snapped ${snapped.filter((w) => w.snapped).length} word edges to the audio`);
-  return snapped;
+  return { words: snapped, gate, asr };
 }
 
 function slugify(s) {
   return String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "video";
+}
+
+// ───────────────────────────── doctor ─────────────────────────────
+const setupChecks = () => evaluate(sys, { platform: process.platform, nodeVersion: process.version, home: homedir(), env: process.env, whisperModel: whisperModel(), mediaUse: MU, sfx: SFX, hyperframes: HF });
+
+function doctor() {
+  const results = setupChecks();
+  console.log(formatDoctor(results));
+  const bad = failing(results, ["ingest"]);
+  console.log(bad.length ? `\n${bad.length} missing: ingest will not run.` : `\nready${results.some((r) => !r.ok) ? " (see warnings)" : ""}.`);
+  process.exit(bad.length ? 1 : 0);
 }
 
 // ───────────────────────────── ingest ─────────────────────────────
@@ -89,23 +147,37 @@ function ingest() {
   const src = pos[0];
   if (!src || !existsSync(src)) die("ingest needs an existing video file");
   if (!flags.purpose) die('ingest needs --purpose "<what the video is for>"');
+  // Setup check first, so a missing tool fails here rather than deep in the run.
+  const checks = setupChecks();
+  const bad = failing(checks, ["ingest"]);
+  if (bad.length) die(`setup incomplete:\n${formatDoctor(bad)}\n(full report: node pipeline/cli.mjs doctor)`);
+  for (const r of checks.filter((x) => !x.ok)) console.error(`setup warning: ${r.id}: ${r.detail}${r.install ? ` (install: ${r.install})` : ""}`);
   const date = new Date().toISOString().slice(0, 10);
   const slug = flags.slug ?? `${date}-${slugify(flags.purpose)}`;
   const d = join(JOBS, slug);
   mkdirSync(d, { recursive: true });
-  const ext = extname(src).toLowerCase() || ".mp4";
-  const source = join(d, `source${ext}`);
-  copyFileSync(src, source);
+  const placed = placeSource(src, d, { copy: !!flags.copy });
+  console.error(`source: ${describeSource(placed)}`);
+  const source = sourcePath(d, placed);
   const p = probe(source);
   if (!p.hasAudio) die("the video has no audio track");
-  let working = source;
-  if (["arib-std-b67", "smpte2084"].includes(p.transfer)) {
-    // iPhone HDR (HLG / Dolby Vision): tone-map to SDR with AVFoundation; ffmpeg here has no zscale.
+  let working = source, toneMap = null;
+  if (isHDR(p.transfer)) {
+    // iPhone HDR (HLG / Dolby Vision) or PQ: tone-map to SDR. ffmpeg zscale or libplacebo when
+    // this ffmpeg has them, else AVFoundation's avconvert on macOS.
     working = join(d, "source.sdr.mov");
-    console.error(`HDR source (${p.transfer}): tone-mapping to SDR…`);
-    run("avconvert", ["--preset", "Preset1920x1080", "--source", source, "--output", working, "--replace"]);
+    const plan = toneMapPlan({ filters: sys.filters(), avconvert: sys.onPath("avconvert") });
+    if (!plan.length) die(`HDR source (${p.transfer}). ${NO_TONEMAP_HELP}`);
+    for (const step of plan) {
+      console.error(`HDR source (${p.transfer}): tone-mapping to SDR with ${step.method}…`);
+      const [bin, args] = toneMapCommand(step, source, working);
+      try { run(bin, args); toneMap = step.method; break; } catch (e) {
+        console.error(`  ${step.method} failed: ${String(e.stderr ?? e.message).trim().split("\n").at(-1)}`);
+      }
+    }
+    if (!toneMap) die(`tone-mapping failed (tried ${plan.map((x) => x.method).join(", ")}). ${NO_TONEMAP_HELP}`);
   }
-  writeJSON(join(d, "job.json"), { slug, purpose: flags.purpose, original: resolve(src), source: basename(working), probe: p, created: new Date().toISOString() });
+  writeJSON(join(d, "job.json"), { slug, purpose: flags.purpose, original: resolve(src), source: working === source ? placed.source : basename(working), sourceMode: placed.mode, ...(toneMap ? { toneMap } : {}), probe: p, created: new Date().toISOString() });
   console.log(`job: ${slug}  (${p.width}x${p.height} ${p.fps.toFixed(2)}fps ${p.duration.toFixed(1)}s)`);
   transcribeJob(slug);
 }
@@ -114,10 +186,34 @@ function transcribeJob(slug = pos[0]) {
   const d = jobDir(slug);
   const job = readJSON(join(d, "job.json"));
   console.error("transcribing…");
-  const words = transcribe(join(d, job.source), join(d, "transcript.raw.parakeet.json"));
+  const { words, gate, asr } = transcribe(jobSource(d, job), join(d, "transcript.raw.parakeet.json"), job.asr);
   writeJSON(join(d, "transcript.raw.json"), { words });
+  writeJSON(join(d, "job.json"), { ...readJSON(join(d, "job.json")), asr, audioGate: gate });
   console.log(`${words.length} words`);
   cuts(slug);
+  purposeReport(slug);
+}
+
+// ───────────────────────────── purpose ─────────────────────────────
+// purpose <slug> ["new sentence"]: set the purpose, then compare it with what is said.
+function purpose(slug = pos[0]) {
+  const d = jobDir(slug);
+  if (pos[1] != null) {
+    const job = readJSON(join(d, "job.json"));
+    writeJSON(join(d, "job.json"), { ...job, purpose: pos.slice(1).join(" ") });
+  }
+  purposeReport(slug);
+}
+
+function purposeReport(slug) {
+  const d = jobDir(slug);
+  const job = readJSON(join(d, "job.json"));
+  const { words } = readJSON(join(d, "transcript.raw.json"));
+  const first = lines(words).slice(0, 3).map((l) => `  ${span(l)}  ${words.slice(l.from, l.to + 1).map((w) => w.text).join(" ")}`);
+  const r = purposeCheck(job.purpose, words);
+  console.log(`\npurpose: ${job.purpose}\nopening:\n${first.join("\n")}`);
+  console.log(`purpose words said: ${r.found.length}/${r.content.length}${r.found.length ? ` (${r.found.join(", ")})` : ""}${r.missing.length ? `; not said: ${r.missing.join(", ")}` : ""}`);
+  if (!r.ok) console.log(`WARNING: the purpose barely matches the transcript. Check it, then: node pipeline/cli.mjs purpose ${slug} "<what the video is really for>"`);
 }
 
 // ───────────────────────────── cuts ─────────────────────────────
@@ -128,18 +224,17 @@ function cuts(slug = pos[0]) {
   const prev = existsSync(file) ? readJSON(file) : {};
   const auto = detect(words);
   // Manual cuts are anchored by their text (+ time): re-transcription can shift indices.
-  const manual = [];
-  for (const m of prev.manual ?? []) {
-    const fixed = reanchor(words, m);
-    if (fixed) manual.push(fixed);
-    else console.log(`  WARNING: manual cut "${m.text ?? `${m.from}-${m.to}`}" no longer matches the transcript; dropped`);
-  }
+  // Previously dropped cuts are tried again; they may match a newer transcript.
+  const { manual, dropped, fuzzy } = reanchorAll(words, [...(prev.manual ?? []), ...(prev.dropped ?? [])]);
+  for (const f of fuzzy) console.log(`  fuzzy match: manual cut "${f.text}" matched "${f.matchedText}" at ${f.at.toFixed(2)}s`);
+  for (const m of dropped) console.log(`  WARNING: manual cut "${m.text ?? `${m.from}-${m.to}`}" no longer matches the transcript; moved to "dropped" (apply will stop)`);
   const decisions = {
     settings: { ...DEFAULTS, ...(prev.settings ?? {}) },
     auto,
     manual,
+    dropped,
     restore: prev.restore ?? [],
-    _help: "auto: detected spans (auto:false = suggestion, set enabled:true to cut). manual: [{from,to,reason}] word-index spans to cut (restarts, flubbed takes). restore: word indices to keep.",
+    _help: "auto: detected spans (auto:false = suggestion, set enabled:true to cut). manual: [{text,at,reason}] cuts anchored by their words and start time (restarts, flubbed takes); from/to are refreshed on every run and matchedText is set when the match was fuzzy. dropped: manual cuts that no longer match the transcript; apply stops until they are fixed or removed (or --allow-dropped-cuts). restore: word indices to keep.",
   };
   writeJSON(file, decisions);
   const removed = removedSet(words.length, decisions);
@@ -152,42 +247,21 @@ function cuts(slug = pos[0]) {
   console.log(`review: node pipeline/cli.mjs words ${slug}`);
 }
 
-function reanchor(words, m) {
-  const toks = String(m.text ?? "").split(/\s+/).map(bare).filter(Boolean);
-  if (!toks.length) {
-    // Index-only entry: stamp it with its current text so later re-runs can find it.
-    if (m.from < 0 || m.to >= words.length) return null;
-    return { ...m, text: words.slice(m.from, m.to + 1).map((w) => w.text).join(" "), at: words[m.from].start };
-  }
-  const b = words.map((w) => bare(w.text));
-  let best = null;
-  for (let i = 0; i + toks.length <= b.length; i++) {
-    if (toks.every((t, k) => b[i + k] === t)) {
-      const dist = Math.abs(words[i].start - (m.at ?? words[i].start));
-      if (!best || dist < best.dist) best = { i, dist };
-    }
-  }
-  if (!best || best.dist > 3) return null;
-  return { ...m, from: best.i, to: best.i + toks.length - 1, at: words[best.i].start };
-}
-
 // ───────────────────────────── words ─────────────────────────────
 function words(slug = pos[0]) {
   const d = jobDir(slug);
   const { words } = readJSON(join(d, "transcript.raw.json"));
   const file = join(d, "cuts.json");
   const removed = existsSync(file) ? removedSet(words.length, readJSON(file)) : new Set();
-  let line = "";
+  // Each line: [start–end] of its own first and last word, then the indexed words.
   const out = [];
-  words.forEach((w, i) => {
-    const gap = i ? w.start - words[i - 1].end : 0;
-    if (gap > 0.6) { out.push(line); line = `  ‹${gap.toFixed(1)}s›\n`; }
-    const tok = `${i}:${w.text}`;
-    line += (removed.has(i) ? `~~${tok}~~` : tok) + " ";
-    if (/[.?!]$/.test(w.text)) { out.push(`[${words[i].end.toFixed(1)}s] ` + line.trim()); line = ""; }
-  });
-  if (line) out.push(line.trim());
-  console.log(out.filter(Boolean).join("\n"));
+  for (const l of lines(words, { breakGap: 0.6 })) {
+    if (l.gapBefore > 0.6) out.push(`  ‹${l.gapBefore.toFixed(1)}s›`);
+    const toks = [];
+    for (let i = l.from; i <= l.to; i++) toks.push(removed.has(i) ? `~~${i}:${words[i].text}~~` : `${i}:${words[i].text}`);
+    out.push(`[${span(l)}] ${toks.join(" ")}`);
+  }
+  console.log(out.join("\n"));
 }
 
 // ───────────────────────────── apply ─────────────────────────────
@@ -196,10 +270,15 @@ function apply(slug = pos[0]) {
   const job = readJSON(join(d, "job.json"));
   const { words } = readJSON(join(d, "transcript.raw.json"));
   const decisions = readJSON(join(d, "cuts.json"));
+  if (decisions.dropped?.length) {
+    const list = decisions.dropped.map((m) => `"${m.text ?? `${m.from}-${m.to}`}"${m.at != null ? ` at ${m.at}s` : ""}`).join(", ");
+    if (!flags["allow-dropped-cuts"]) die(`${decisions.dropped.length} manual cut(s) no longer match the transcript: ${list}.\n  Fix their text in cuts.json -> dropped (then run cuts ${slug}), delete them, or pass --allow-dropped-cuts to edit without them.`);
+    console.error(`WARNING: editing without ${decisions.dropped.length} dropped manual cut(s): ${list}`);
+  }
   const removed = removedSet(words.length, decisions);
   const ranges = keptRanges(words, removed, job.probe.duration, decisions.settings);
   const keep = ranges.map(([s, e]) => `${s}-${e}`).join(",");
-  const source = join(d, job.source);
+  const source = jobSource(d, job);
   console.error(`cutting ${ranges.length} segments…`);
   const cutOut = join(d, "cut.mov");
   run("node", [join(MU, "transcript-cut.mjs"), "--input", source, "--transcript", join(d, "transcript.raw.json"), "--keep", keep, "--out", cutOut, "--json"], { cwd: d });
@@ -207,34 +286,28 @@ function apply(slug = pos[0]) {
   const vertical = p.height > p.width;
   const W = vertical ? 1080 : 1920, H = vertical ? 1920 : 1080;
   const fps = 30;
-  console.error(`conforming to ${W}x${H}@${fps}, loudness -16 LUFS…`);
+  // Two-pass loudness: measure the cut, then apply the measured values (linear when possible).
+  const measured = loudness(cutOut, "highpass=f=70,");
+  console.error(`measured ${describeLoudness(measured)}; conforming to ${W}x${H}@${fps}, loudness ${LOUDNESS.I} LUFS / ${LOUDNESS.TP} dBTP…`);
   const edit = join(d, "edit.mp4");
-  run("ffmpeg", [
+  const conformLog = ffmpegLog([
     "-y", "-i", cutOut,
     "-vf", `scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},fps=${fps},format=yuv420p`,
-    "-af", "highpass=f=70,loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000",
+    "-af", `highpass=f=70,${loudnormApply(measured)},aresample=48000`,
     "-c:v", "libx264", "-preset", "medium", "-crf", "17", "-g", String(fps), "-keyint_min", String(fps),
     "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
     "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", edit,
   ]);
+  const mode = parseLoudnorm(conformLog).normalization_type;
   rmSync(cutOut, { force: true });
   const ep = probe(edit);
+  const result = loudness(edit);
+  console.log(`loudness: ${describeLoudness(result)} (${mode}${onTarget(result) ? "" : `; WARNING: off the ${LOUDNESS.I} LUFS / ${LOUDNESS.TP} dBTP target`})`);
   // Caption words = kept source words mapped onto the edit timeline (no second ASR pass, no drops).
-  const editWords = [];
-  let acc = 0;
-  const offsets = ranges.map(([s0, e0]) => { const o = acc; acc += e0 - s0; return o; });
-  words.forEach((w, i) => {
-    if (removed.has(i)) return;
-    const mid = (w.start + w.end) / 2;
-    let k = ranges.findIndex(([s0, e0]) => mid >= s0 && mid <= e0);
-    if (k < 0) k = ranges.findIndex(([s0, e0]) => w.end > s0 && w.start < e0);
-    if (k < 0) return;
-    const [s0, e0] = ranges[k];
-    const st = Math.max(w.start, s0), en = Math.min(w.end, e0);
-    editWords.push({ text: w.text, start: round(offsets[k] + st - s0), end: round(Math.min(ep.duration, offsets[k] + en - s0)) });
-  });
+  const editWords = mapWords(words, removed, ranges, ep.duration);
   writeJSON(join(d, "transcript.json"), { words: editWords });
-  writeJSON(join(d, "edit.json"), { W, H, fps, duration: round(ep.duration), ranges, splices: splicePoints(ranges) });
+  const lu = (m) => ({ I: m.input_i, TP: m.input_tp, LRA: m.input_lra });
+  writeJSON(join(d, "edit.json"), { W, H, fps, duration: round(ep.duration), ranges, splices: splicePoints(ranges), loudness: { target: LOUDNESS, measured: lu(measured), output: lu(result), mode } });
   console.log(`edit.mp4: ${ep.duration.toFixed(2)}s (from ${job.probe.duration.toFixed(1)}s), ${W}x${H}`);
   const leftovers = detect(editWords).filter((m) => m.auto);
   if (leftovers.length) console.log(`still in the edit (check): ${leftovers.map((m) => `"${m.text}"`).join(", ")}`);
@@ -245,16 +318,9 @@ function apply(slug = pos[0]) {
 function script(slug = pos[0]) {
   const d = jobDir(slug);
   const { words } = readJSON(join(d, "transcript.json"));
-  let s = null;
-  const lines = [];
-  for (const w of words) {
-    if (!s) s = { start: w.start, text: [] };
-    s.text.push(w.text);
-    if (/[.?!]$/.test(w.text)) { lines.push(`${s.start.toFixed(2)}–${w.end.toFixed(2)}  ${s.text.join(" ")}`); s = null; }
-  }
-  if (s) lines.push(`${s.start.toFixed(2)}–${words.at(-1).end.toFixed(2)}  ${s.text.join(" ")}`);
+  const out = lines(words).map((l) => `${span(l)}  ${words.slice(l.from, l.to + 1).map((w) => w.text).join(" ")}`);
   console.log(`\npurpose: ${readJSON(join(d, "job.json")).purpose}\n`);
-  console.log(lines.join("\n"));
+  console.log(out.join("\n"));
 }
 
 // ───────────────────────────── build ─────────────────────────────
@@ -502,9 +568,10 @@ function render(slug = pos[0]) {
   console.log(`rendered ${out}  ${p.width}x${p.height} ${p.duration.toFixed(2)}s`);
 }
 
-const cmds = { ingest, transcribe: transcribeJob, cuts, words, apply, script, build, render, hf: () => hf(pos[0], pos.slice(1)) };
+const cmds = { doctor, ingest, transcribe: transcribeJob, purpose, cuts, words, apply, script, build, render, hf: () => hf(pos[0], pos.slice(1)) };
 if (!cmds[cmd]) {
-  console.log(readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 12).map((l) => l.replace(/^\/\/ ?/, "")).join("\n"));
+  const src = readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1);
+  console.log(src.slice(0, src.findIndex((l) => !l.startsWith("//"))).map((l) => l.replace(/^\/\/ ?/, "")).join("\n"));
   process.exit(cmd ? 1 : 0);
 }
 cmds[cmd]();
